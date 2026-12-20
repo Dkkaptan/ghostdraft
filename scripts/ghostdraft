@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs the engine in this skill from any folder. Settings, runs and the Python environment live in
+# ~/.ghostdraft (override with GHOSTDRAFT_HOME), so this folder holds code only.
+set -e
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+export GHOSTDRAFT_HOME="${GHOSTDRAFT_HOME:-$HOME/.ghostdraft}"
+export UV_PROJECT_ENVIRONMENT="$GHOSTDRAFT_HOME/venv"
+PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+if ! command -v uv >/dev/null 2>&1; then
+  echo "ghostdraft needs uv: https://docs.astral.sh/uv/ (macOS: brew install uv)" >&2
+  exit 1
+fi
+mkdir -p "$GHOSTDRAFT_HOME"
+exec uv run --quiet --frozen --project "$here" ghostdraft "$@"

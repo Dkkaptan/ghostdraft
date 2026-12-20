@@ -1,0 +1,12 @@
+{
+ "ghostdraft/__init__.py": "362eed68b4df3e02efae99e1a65a6975c5aca0ff80f0c5ba4913995901918219",
+ "ghostdraft/cli.py": "800c3aac5c613b77fd3f51434d1ca3d0830f5e82b0bee6678398da1a94c7cb04",
+ "ghostdraft/paraphrase.py": "2a64bae7f76d15becf8ff03ee0956b12042ab66630b312ff0ca85a5cec29c78f",
+ "ghostdraft/prompts.py": "02f00d86021640a8f99680a94a1372762bfa7b8aff97ef7a200e082fa5bb1059",
+ "ghostdraft/report.py": "36357534e2ce734f47b6b934ac7de1658c9a7f4dbcd38a9f9366579f20d52c22",
+ "ghostdraft/splice.py": "4d79b8685820f094770841d04dc4e7aa3f42e53a377f93dd502a791464c141a1",
+ "ghostdraft/textsim.py": "b9d634d01e4591f3eea27ca68a05a2a0959c9bc36fd265d5a755502d61577f17",
+ "tests/test_cli.py": "5cb698f6dd2dacea1ed76bd4e36ce794074fbabc89a10c96e9ac31c88488f7f7",
+ "tests/test_paraphrase.py": "b02cc1ded8f58804780da28db7c2ba3df246ae48b0c7a204442c9397c643eac0",
+ "tests/test_splice.py": "1588a3eb8d88f4970d333678123cb35a1a72f1083a6b99df2a9e75b4d52974c3"
+}

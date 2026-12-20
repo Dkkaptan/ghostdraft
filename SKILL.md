@@ -1,0 +1,92 @@
+---
+name: ghostdraft
+description: Drafts or rewrites prose with a two-model pipeline in which Claude plans and checks the piece and a base language model (TildeOpen-30B) supplies most of the wording. Three modes - write a new piece from a task, paraphrase an existing text from its content, or turn a text into a spoken YouTube narration script. English, Turkish and other European languages. Use when the user types /ghostdraft, asks for ghostdraft by name, or asks to run a text through the base-model pipeline. Not for ordinary writing or editing requests, since every run uses a paid GPU and takes several minutes.
+argument-hint: "[write | paraphrase | youtube] [task, or path to a text]"
+---
+
+# Ghostdraft
+
+Arguments, if any: $ARGUMENTS
+
+Claude Opus plans the piece, draws passages from a base model and splices the good ones in word for
+word. It writes only the connecting words and the facts itself. You start the run, wait, then check the
+result. Don't write the piece yourself.
+
+Everything goes through one launcher, which works from any folder:
+
+```bash
+~/.claude/skills/ghostdraft/scripts/ghostdraft --help
+```
+
+## 1. Choose the mode
+
+| The user wants | Command |
+|---|---|
+| A new piece from a task or notes | `write` |
+| An existing text said afresh, same content | `paraphrase FILE` |
+| An existing text as a script to say on camera | `paraphrase FILE --youtube` |
+
+If it isn't clear which text or what task they mean, ask before starting. Choose sensible defaults for
+everything else.
+
+## 2. Prepare the input
+
+- Save the task or source text to a file with the Write tool, in the scratchpad or a temp folder. This
+  avoids shell quoting problems. If the user named a file, use that file as it is.
+- Sources must be plain text or Markdown. Convert a PDF or Word file to text first.
+- For `write`, put everything that matters in the task: language, length, reader, tone, and the facts to
+  use. The pipeline sees nothing else of this conversation.
+- Choose an output name in the user's current folder. `-o` never overwrites, so pick a new name.
+
+## 3. Run it in the background
+
+A run usually takes 5 to 10 minutes, plus 2 to 5 if the GPU is asleep. That is longer than a foreground
+command may last, so always set `run_in_background`, and wait for the notification instead of polling.
+Tell the user it has started and roughly how long it takes.
+
+```bash
+G=~/.claude/skills/ghostdraft/scripts/ghostdraft
+
+"$G" write -f task.md -o memo.md
+"$G" write -f task.md -o memo.md -c report.md notes.md      # -c last: documents it may quote
+"$G" paraphrase source.md -o rewrite.md -i "British spelling, first person"
+"$G" paraphrase source.md -o script.md --youtube --minutes 6
+```
+
+Options worth knowing (`--help` after a mode lists the rest):
+
+| Option | Mode | Meaning |
+|---|---|---|
+| `--copy 0.75` | all | Target share of the wording from the base model (narration: 0.60) |
+| `--min-copy 80` | paraphrase | Hard minimum for that share. Off unless the user asks for it |
+| `--length 600` | paraphrase | Target length in words |
+| `--freedom hook\|cta\|loose` | youtube | `hook` (default): the opening may preview a later fact. `cta`: also one call to action. `loose`: also asides and light humour |
+| `--brief` | write | The task is detailed content notes, so its own wording isn't counted |
+| `--brief-only` | paraphrase | Only extract the content brief as JSON, without the GPU. `--from-brief FILE` reuses it |
+
+Each run costs GPU time and Claude usage. Do one run per request, and ask before starting several.
+
+## 4. Check and hand over
+
+1. Read the output file.
+2. Check it against the task or source: facts, names, numbers, quotations, and whether a claim has
+   changed or been added. The base model can slip in details nobody asked for.
+3. Don't polish the wording, because that replaces the text the user asked for with yours. Report
+   problems with the exact line. Fix a plain factual error and say that you did.
+4. Reply with the file path, the share of base-model wording (in the last lines of the command's output)
+   and anything the user should look at. If they ask how it was made, say it plainly: both models are AI.
+
+## If it fails
+
+Report what happened and stop. Don't retry in a loop, because each attempt costs GPU time.
+
+| Message | What to do |
+|---|---|
+| `GHOSTDRAFT_BASE_URL / ... missing` | The endpoint isn't configured. Point the user to "Set up" in this skill's README.md |
+| `base model HTTP 401` | The key in `~/.ghostdraft/.env` is out of date. The user has to update it |
+| Connection error, or still nothing after 20 minutes | The GPU server is down, or its credit has run out. The user should check the Modal dashboard |
+| Claude login or usage-limit error | The user runs `claude` and `/login`, or waits for the limit to reset |
+| `No submission` | The run ended without a finished text. Offer one retry with a higher `--budget` |
+| `-o: ... already exists` | Choose another file name. Nothing was spent |
+
+Every run is also kept in `~/.ghostdraft/runs/<time>/`, with the text coloured by source in `final.md`.
