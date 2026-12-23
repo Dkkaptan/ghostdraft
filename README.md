@@ -117,6 +117,15 @@ The launcher also works without an agent:
 "$G" paraphrase essay.md -o rewrite.md
 ```
 
+### Check a paraphrase
+
+`grade` compares a finished paraphrase with its source and scores it from 0 to 100 on meaning and fluency. It makes
+one model call on your plan and doesn't use the GPU. `RUN` is a folder name in `~/.ghostdraft/runs`:
+
+```bash
+"$G" grade RUN
+```
+
 ## The endpoint
 
 `server/deploy.py` covers all of this. To run your own server instead, you need an OpenAI-style completions API,
@@ -150,7 +159,8 @@ git -C ~/.agents/skills/ghostdraft pull
 |---|---|
 | `SKILL.md` | The instructions your agent follows |
 | `scripts/ghostdraft` | The launcher |
-| `ghostdraft/` | The engine. These files are generated, so edits here are replaced by the next build |
+| `ghostdraft/` | The engine. Generated, except `grade.py` and `grade_prompts.py`, so don't edit the other files here |
+| `docs/ENGINEERING.md` | Design notes, base-model behaviour, quality measurement and open work |
 | `server/` | The Modal deployment of the base model, and the corrected tokenizer |
 | `tests/` | Tests, with no GPU or model calls |
 | `~/.ghostdraft/` | Outside this repo: your endpoint and key, the saved runs, the Python environment |
