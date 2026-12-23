@@ -8,8 +8,6 @@ It works in **Claude Code**, **OpenAI Codex** and **Google Antigravity**, and ca
 - **paraphrase** a text from its content, without the writer seeing the original
 - turn a text into a spoken **YouTube narration** script
 
-Both models are AI. Say so wherever your school, publisher or client asks for disclosure.
-
 ## What you need
 
 - macOS or Linux, with [uv](https://docs.astral.sh/uv/)
