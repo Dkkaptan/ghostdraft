@@ -3,6 +3,10 @@
     uv run python -m unittest discover tests
 """
 
+import asyncio
+import contextlib
+import io
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,6 +44,55 @@ class RunDirs(Base):
             dt.now.return_value.strftime.return_value = "20261220-120000"
             names = [cli.new_run_dir("task").name for _ in range(3)]
         self.assertEqual(names, ["20261220-120000", "20261220-120000-2", "20261220-120000-3"])
+
+
+class Commands(unittest.TestCase):
+    def parsed(self, *argv: str):
+        """The options a command would run with, without running it."""
+        seen = []
+        async def catch(args):
+            seen.append(args)
+        from ghostdraft import paraphrase
+        with mock.patch.object(sys, "argv", ["ghostdraft", *argv]), mock.patch.object(cli, "construction", catch), \
+                mock.patch.object(paraphrase, "paraphrase", catch):
+            cli.main()
+        return seen[0]
+
+    def test_write_is_still_accepted_as_construction(self) -> None:
+        self.assertEqual(self.parsed("write", "a task").task, self.parsed("construction", "a task").task)
+
+    def test_paraphrase_runs_with_the_construction_settings(self) -> None:
+        a, b = self.parsed("construction", "a task"), self.parsed("paraphrase", "source.md")
+        for name in ("budget", "effort", "tags", "temperature", "top_p", "min_p"):
+            self.assertEqual(getattr(a, name), getattr(b, name), name)
+
+    def test_temperature_is_the_planners_unless_the_user_sets_it(self) -> None:
+        self.assertIsNone(self.parsed("construction", "a task").temperature)
+        self.assertEqual(self.parsed("paraphrase", "source.md", "--temperature", "1.2").temperature, 1.2)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.parsed("construction", "a task", "--temperature", "0")
+
+    def test_top_p_must_be_a_share(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.parsed("construction", "a task", "--top-p", "95")
+
+
+class Sampling(unittest.TestCase):
+    def body(self, **settings) -> dict:
+        with mock.patch.dict(cli.os.environ, GHOSTDRAFT_BASE_URL="http://x", GHOSTDRAFT_API_KEY="k"):
+            lm = cli.BaseLM()
+        for k, v in settings.items():
+            setattr(lm, k, v)
+        reply = mock.Mock(status_code=200, json=lambda: {"choices": [{"text": "t"}]})
+        with mock.patch.object(lm.http, "post", mock.AsyncMock(return_value=reply)) as post:
+            asyncio.run(lm.complete("p", 1, 1.0, 16))
+        return post.call_args.kwargs["json"]
+
+    def test_min_p_is_sent_only_when_set(self) -> None:
+        self.assertEqual(self.body()["top_p"], cli.TOP_P)
+        self.assertNotIn("min_p", self.body())
+        sent = self.body(top_p=1.0, min_p=0.02)
+        self.assertEqual((sent["top_p"], sent["min_p"]), (1.0, 0.02))
 
 
 if __name__ == "__main__":

@@ -263,6 +263,46 @@ def _copy_rate(segments: list[Segment], text: str,
     return hit / len(tokens), len(tokens), echoed
 
 
+def broken_words(sp: Spliced, samples_dir: Path) -> list[str]:
+    """Borrowed spans that start or end inside a word of their sample and leave a fragment in the text
+    ("Sti So I read"). A cut that the neighbouring text completes ("walk" + "ing") is fine."""
+    samples, out, off = _Samples(samples_dir), [], 0
+    for s in sp.segments:
+        a, b = off, off + len(s.text)
+        off = b
+        if s.source is None or not s.text:
+            continue
+        src, end = samples.get(s.source) or "", s.start + len(s.text)
+        if s.start and src[s.start - 1].isalnum() and s.text[0].isalnum() and not (a and sp.text[a - 1].isalnum()):
+            out.append(f"the span from gen={s.source} starts inside a word: {_show(s.text, 20)}")
+        if src[end:end + 1].isalnum() and s.text[-1].isalnum() and not sp.text[b:b + 1].isalnum():
+            out.append(f"the span from gen={s.source} ends inside a word: {_show(s.text[-20:], 20)}")
+    return out
+
+
+def own_words(sp: Spliced, exclude: frozenset[int] = frozenset()) -> dict:
+    """Where the planner's own words sit, which the overall copy rate hides: its longest unbroken stretch,
+    and its share of the words in the paragraph where that share is highest."""
+    copied, _ = copied_mask(sp.segments, exclude)
+    longest, start, run, worst, worst_text = (0, ""), 0, 0, 0.0, ""
+    for para in re.finditer(r"[^\n]+", sp.text):
+        run = own = n = 0  # a stretch ends with its paragraph
+        for w in _WORD.finditer(sp.text, para.start(), para.end()):
+            n += 1
+            if sum(copied[w.start():w.end()]) * 2 >= w.end() - w.start():
+                run = 0
+                continue
+            own += 1
+            start = w.start() if run == 0 else start
+            run += 1
+            if run > longest[0]:
+                longest = (run, sp.text[start:w.end()])
+        if n >= 20 and own / n > worst:  # headings and one-liners say nothing about the prose
+            worst, worst_text = own / n, para.group(0)
+    return {"longest_run": longest[0], "longest_run_text": longest[1],
+            "worst_paragraph": round(worst, 2), "worst_paragraph_text": worst_text[:60]}
+
+
 def render_ansi(sp: Spliced, prompt_ids: set[int]) -> str:
     """Terminal view: base-model text plain, user-supplied text cyan, Claude's own words yellow."""
     out = []

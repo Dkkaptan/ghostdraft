@@ -4,3 +4,4 @@ runs
 .claude/
 __pycache__/
 .DS_Store
+docs/SAMPLING_METHODS.md

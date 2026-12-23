@@ -74,30 +74,3 @@ The script could not find these quotes in the paraphrase, character for characte
 
 Return the whole JSON object again. Correct each of those quotes by copying it exactly from the \
 paraphrase, or drop the entry if no stretch of the paraphrase shows it."""
-
-
-# What the grading judge must not count as an addition, per freedom level.
-FREEDOM_ALLOWED = {
-    "hook": "an opening that previews a fact or question told again later, and a rebuilt order of points",
-    "cta": "an opening that previews a fact told again later, a rebuilt order, and one closing call to action "
-           "(subscribe, comment)",
-    "loose": "an opening that previews a fact told again later, a rebuilt order, the narrator's asides, "
-             "rhetorical questions and light humour that assert no new fact, and one closing call to action",
-}
-
-GRADE_YOUTUBE = """\
-
-THIS PARAPHRASE IS A YOUTUBE NARRATION: one creator says it on camera, and it is heard once, not read. \
-Judge it as speech.
-* The brief allowed {allowed}. List those as connective additions, never as claims or seams.
-* Extra fault type `spoken`: a sentence that is hard to say aloud in one go or to follow by ear the first \
-time (too long, nested clauses, a parenthesis, a list read out, a device that only works on a page). \
-Section headings on a line of their own are labels for the creator, not faults. Speech habits are not \
-faults either: telling a story in the present tense ("So he takes it to his bosses"), addressing the \
-viewer as "you", short fragments for rhythm, and a spoken turn such as "Why not?".
-* Add to the JSON: "opening": {{"verdict": "strong", "quote": "...", "note": "..."}} for the first \
-75 or so words (about 30 seconds spoken). strong: within the first two sentences the viewer has a \
-concrete stake, a surprising fact or an open question that makes them want the rest. ok: it gets there, \
-but slowly or blandly. weak: it opens with a greeting, a self-introduction, "in this video", a summary \
-of what is coming or other throat-clearing, and gives no reason to stay by 30 seconds. The quote is \
-the opening sentence, copied exactly."""

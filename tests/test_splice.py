@@ -217,5 +217,37 @@ class PromptEcho(unittest.TestCase):
         self.assertEqual(splice(draft, self.dir, prompts={7: self.prompt}).copy_rate, 1.0)
 
 
+class BrokenWords(unittest.TestCase):
+    def test_half_words_are_found_and_completed_cuts_are_not(self) -> None:
+        import tempfile
+        from ghostdraft.splice import broken_words
+        with tempfile.TemporaryDirectory() as tmp:
+            sample_path(Path(tmp), 2).write_text("Still, they walked on.", encoding="utf-8")
+
+            def check(draft: str) -> int:
+                return len(broken_words(splice(draft, Path(tmp)), Path(tmp)))
+            self.assertEqual(check("<copy gen=2 c0=0 c1=3/> So I read"), 1)
+            self.assertEqual(check("Then <copy gen=2 c0=2 c1=5/> more"), 1)
+            self.assertEqual(check("They <copy gen=2 c0=12 c1=16/>ing home"), 0)
+            self.assertEqual(check("<copy gen=2 c0=0 c1=22/>"), 0)
+
+
+class OwnWords(unittest.TestCase):
+    def test_longest_stretch_and_worst_paragraph(self) -> None:
+        from ghostdraft.splice import Segment, Spliced, own_words
+        borrowed, mine = "one two three four five six seven eight nine ten", "my own few words here"
+        segs = [Segment(borrowed + " ", 3), Segment("and ", None), Segment(borrowed, 4), Segment("\n\n", None),
+                Segment(borrowed + " ", 5), Segment(mine + " ", None), Segment(borrowed, 5)]
+        o = own_words(Spliced("".join(s.text for s in segs), segs, [], 0.8, 40))
+        self.assertEqual((o["longest_run"], o["longest_run_text"]), (5, mine))
+        self.assertEqual(o["worst_paragraph"], 0.2)
+
+    def test_excluded_and_echoed_words_are_the_planners(self) -> None:
+        from ghostdraft.splice import Segment, Spliced, own_words
+        segs = [Segment("alpha beta gamma ", 1), Segment("delta epsilon", 2, echo=[(0, 5)])]
+        o = own_words(Spliced("alpha beta gamma delta epsilon", segs, [], 0.2, 5), frozenset({1}))
+        self.assertEqual((o["longest_run"], o["worst_paragraph"]), (4, 0.0))
+
+
 if __name__ == "__main__":
     unittest.main()

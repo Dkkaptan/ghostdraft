@@ -15,13 +15,13 @@ TEXT = ("Cities used to answer congestion with more lanes. Lately, quite a few h
         "honestly deliver, and glosses over who pays.")
 
 
-def inputs(text: str = TEXT, keep=(), joins=(), fmt="paraphrase") -> Inputs:
-    return Inputs(Path("."), "source", text, "", "", list(keep), list(joins), fmt)
+def inputs(text: str = TEXT, keep=(), joins=()) -> Inputs:
+    return Inputs(Path("."), "source", text, "", "", list(keep), list(joins))
 
 
-def judgment(claims=(), stance="same", facts=(), additions=(), faults=(), **more) -> dict:
+def judgment(claims=(), stance="same", facts=(), additions=(), faults=()) -> dict:
     return {"claims": list(claims), "stance": {"verdict": stance}, "facts": list(facts),
-            "additions": list(additions), "faults": list(faults), **more}
+            "additions": list(additions), "faults": list(faults)}
 
 
 def claim(verdict: str, quote: str = "Seoul is the example everyone cites", core: bool = True) -> dict:
@@ -86,16 +86,6 @@ class Formula(unittest.TestCase):
     def test_unverified_labels_are_left_out(self):
         r = compute(judgment(claims=[claim("kept"), claim("missing"), claim("kept", "made up words")]), inputs())
         self.assertEqual((r["meaning"]["core_claims"], r["unverified"]), (2, 1))
-
-
-class Narration(unittest.TestCase):
-    def test_opening_and_spoken_fault_only_count_for_narration(self):
-        j = judgment(faults=[{"quote": "My own view?", "type": "spoken"}],
-                     opening={"verdict": "weak", "quote": "Cities used to answer congestion"})
-        plain, spoken = compute(j, inputs()), compute(j, inputs(fmt="youtube"))
-        self.assertNotIn("opening", plain["multipliers"])
-        self.assertEqual((plain["fluency"]["faults"], spoken["fluency"]["faults"]), (0, 1))
-        self.assertEqual(spoken["multipliers"]["opening"], 0.8)
 
 
 class Joins(unittest.TestCase):

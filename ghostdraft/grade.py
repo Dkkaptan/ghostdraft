@@ -1,21 +1,18 @@
 """`ghostdraft grade`: does a paraphrase still say what its source says, and does it read well?
 
-    Score = 100 × M_meaning × M_fluency  (× M_opening for YouTube narration)
+    Score = 100 × M_meaning × M_fluency
 
 Each M is a multiplier in [0, 1]. They multiply, so a failure on one axis cannot be bought back by the
-others. The constants are in PROFILES:
+others. The constants are in PROFILE:
 
   meaning  a² × stance × 0.75^(contradicted + major inventions) × 0.95^(minor inventions) × 0.9^(fact errors)
            a = mean points over core claims (kept 1, weakened/strengthened 0.6, else 0)
   fluency  max(0.3, 1 − 0.10 × weighted faults per 100 words)
-  opening  (youtube only) strong 1 · ok 0.93 · weak 0.8 for the first ~30 seconds
 
 One model call reads the source and the result and returns labels with quotes, never numbers. Every quote
 is looked up in the result, one retry fixes quotes it can't find, and entries still not found are left out
 of the score. The answer is cached in data/grade.json and the score is recomputed from it on every report,
 so changing a constant costs nothing. No GPU. Design notes: docs/ENGINEERING.md.
-
-This module is maintained in this repo by hand; the engine build does not touch it.
 """
 
 from __future__ import annotations
@@ -34,29 +31,21 @@ DEFAULT_JUDGE = "claude-sonnet-5-5"
 GRADE_FILE = "grade.json"
 INDEX_NOTE = "*grade* is the `ghostdraft grade` score of a paraphrase run, 0-100 (meaning and fluency). "
 
-PROFILES: dict[str, dict] = {
-    "paraphrase": {
-        "claim_points": {"kept": 1.0, "weakened": 0.6, "strengthened": 0.6,
-                         "distorted": 0.0, "contradicted": 0.0, "missing": 0.0},
-        "meaning_power": 2.0,
-        "stance": {"same": 1.0, "softer": 0.85, "stronger": 0.85, "reversed": 0.0},
-        "major_factor": 0.75,   # per contradicted claim and per major invention
-        "minor_factor": 0.95,   # per minor invented claim (a small step beyond the source)
-        "fact_factor": 0.9,     # per fact altered or missing (or must-keep item missing, whichever is more)
-        "fault_weights": {"seam": 1.0, "grammar": 1.0, "voice": 1.0, "junk": 1.5, "repetition": 0.5},
-        "fluency_slope": 0.10,  # lost per weighted fault per 100 words
-        "fluency_floor": 0.3,
-        "bands": [(80, "excellent"), (65, "good"), (45, "usable"), (0, "poor")],
-    },
-}
-# Narration is heard, not read: a fault type of its own, and a multiplier for the first ~30 seconds.
-PROFILES["youtube"] = {
-    **PROFILES["paraphrase"],
-    "fault_weights": {**PROFILES["paraphrase"]["fault_weights"], "spoken": 1.0},
-    "opening": {"strong": 1.0, "ok": 0.93, "weak": 0.8},
+PROFILE: dict = {
+    "claim_points": {"kept": 1.0, "weakened": 0.6, "strengthened": 0.6,
+                     "distorted": 0.0, "contradicted": 0.0, "missing": 0.0},
+    "meaning_power": 2.0,
+    "stance": {"same": 1.0, "softer": 0.85, "stronger": 0.85, "reversed": 0.0},
+    "major_factor": 0.75,   # per contradicted claim and per major invention
+    "minor_factor": 0.95,   # per minor invented claim (a small step beyond the source)
+    "fact_factor": 0.9,     # per fact altered or missing (or must-keep item missing, whichever is more)
+    "fault_weights": {"seam": 1.0, "grammar": 1.0, "voice": 1.0, "junk": 1.5, "repetition": 0.5},
+    "fluency_slope": 0.10,  # lost per weighted fault per 100 words
+    "fluency_floor": 0.3,
+    "bands": [(80, "excellent"), (65, "good"), (45, "usable"), (0, "poor")],
 }
 
-CLAIM_VERDICTS = set(PROFILES["paraphrase"]["claim_points"])
+CLAIM_VERDICTS = set(PROFILE["claim_points"])
 
 
 # ---------------------------------------------------------------- quotes
@@ -115,8 +104,6 @@ class Inputs:
     voice: str
     keep: list[str]
     joins: list[tuple[int, int]]  # character ranges between spans of different origin
-    fmt: str = "paraphrase"       # or "youtube"
-    freedom: str = "hook"
 
 
 def _task_instructions(task: str) -> str:
@@ -151,9 +138,7 @@ def inputs_from_run(run) -> Inputs:
     brief = json.loads(brief_p.read_text(encoding="utf-8"))["brief"] if brief_p.exists() else {}
     return Inputs(run.dir, (data / "source.md").read_text(encoding="utf-8"), run.final.text,
                   _task_instructions(run.task), str(brief.get("voice") or ""),
-                  [str(k) for k in brief.get("must_keep", [])], joins_of(run.final),
-                  "youtube" if run.meta.get("format") == "youtube" else "paraphrase",
-                  run.meta.get("freedom") or "hook")
+                  [str(k) for k in brief.get("must_keep", [])], joins_of(run.final))
 
 
 # ---------------------------------------------------------------- the judge
@@ -168,8 +153,6 @@ def parse_judgment(reply: str) -> dict:
             j[key] = []
     if not isinstance(j.get("stance"), dict):
         j["stance"] = {"verdict": "same"}
-    if not isinstance(j.get("opening"), dict):
-        j.pop("opening", None)
     return j
 
 
@@ -178,8 +161,6 @@ def _quoted_entries(j: dict) -> list[tuple[str, dict]]:
     out = [("claims", c) for c in j["claims"] if c.get("verdict") != "missing"]
     out += [("facts", f) for f in j["facts"] if f.get("verdict") != "missing"]
     out += [("additions", a) for a in j["additions"]] + [("faults", f) for f in j["faults"]]
-    if j.get("opening"):
-        out.append(("opening", j["opening"]))
     return out
 
 
@@ -197,8 +178,7 @@ async def judge(inp: Inputs, model: str) -> dict:
     """One judge call, plus one retry if quotes can't be found. Returns the grade record."""
     from .cli import log
     from .paraphrase import _ask
-    from .grade_prompts import FREEDOM_ALLOWED, GRADE, GRADE_RETRY, GRADE_YOUTUBE
-    system = GRADE + (GRADE_YOUTUBE.format(allowed=FREEDOM_ALLOWED[inp.freedom]) if inp.fmt == "youtube" else "")
+    from .grade_prompts import GRADE, GRADE_RETRY
     prompt = (f"Requester's instructions for the paraphrase:\n{inp.instructions or '(none)'}\n\n"
               f"Intended voice: {inp.voice or '(not given: judge against the voice the piece sets)'}\n\n"
               f"THE ORIGINAL:\n<original>\n{inp.source.strip()}\n</original>\n\n"
@@ -210,7 +190,7 @@ async def judge(inp: Inputs, model: str) -> dict:
             prompt + "\n\nYOUR PREVIOUS ANSWER:\n" + reply + "\n\n" +
             GRADE_RETRY.format(missing="\n".join(f"- {q}" for q in missing)))
         log(f"grade: {inp.run_dir.name}: {model} {'(retry) ' if attempt else ''}judging…", dim=True)
-        reply, cost = await _ask(model, system, ask)
+        reply, cost = await _ask(model, GRADE, ask)
         rec["attempts"] += 1
         rec["cost_usd"] = round(rec["cost_usd"] + cost, 4)
         try:
@@ -233,7 +213,7 @@ async def judge(inp: Inputs, model: str) -> dict:
 
 def compute(j: dict, inp: Inputs) -> dict:
     """The score and everything it was made from. Pure: same judgment and inputs → same score."""
-    P = PROFILES[inp.fmt]
+    P = PROFILE
     text = inp.text
     j = copy.deepcopy(j)  # positions are attached to a copy; the cached judgment stays as the judge gave it
     verify(j, text)
@@ -268,19 +248,14 @@ def compute(j: dict, inp: Inputs) -> dict:
         by_type[f["type"]] = by_type.get(f["type"], 0) + 1
 
     mult = {"meaning": m_meaning, "fluency": m_fluency}
-    opening = None
-    if "opening" in P:
-        op = j.get("opening") or {}
-        opening = {"verdict": op.get("verdict") if op.get("_at") is not None else None, "note": op.get("note")}
-        mult["opening"] = P["opening"].get(opening["verdict"], 1.0)
 
     score = 100.0
     for v in mult.values():
         score *= v
     return {
-        "profile": inp.fmt, "score": round(score, 1),
+        "score": round(score, 1),
         "band": next(name for floor, name in P["bands"] if round(score) >= floor),
-        "multipliers": {k: round(v, 3) for k, v in mult.items()}, "opening": opening,
+        "multipliers": {k: round(v, 3) for k, v in mult.items()},
         "meaning": {"core_claims": len(core), "claim_average": round(a, 3),
                     "verdicts": {v: n for v in P["claim_points"] if (n := sum(c["verdict"] == v for c in core))},
                     "stance": stance_v, "contradicted": contradicted, "inventions": major, "minor_inventions": minor,
@@ -347,9 +322,6 @@ def render_grade(run) -> list[str]:
          + (f" · must-keep missing: {esc(', '.join(mn['must_keep_missing']))}" if mn["must_keep_missing"] else "") + " |",
          f"| fluency | ×{m['fluency']:.2f} | {fl['per_100_words']} weighted faults per 100 words ({faults}); "
          f"{fl['at_joins']} of {fl['faults']} at a join between spans |"]
-    if r["opening"]:
-        L.append(f"| opening | ×{m['opening']:.2f} | {r['opening']['verdict'] or 'not judged'}: "
-                 f"{cell(str(r['opening']['note'] or ''), 200)} |")
     L += ["", f"Judge: {rec.get('model')}, {rec.get('attempts')} call(s), {rec.get('graded_at', '')}"
           + (f" · {r['unverified']} label(s) left out: their quote is not in the text" if r["unverified"] else "") + ".", ""]
     L.append(details(f"Meaning: {len(j['claims'])} claims, {len(j['facts'])} facts", table(

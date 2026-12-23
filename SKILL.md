@@ -1,7 +1,7 @@
 ---
 name: ghostdraft
-description: Drafts or rewrites prose with a two-model pipeline in which Claude or Codex plans and checks the piece and a base language model (TildeOpen-30B) supplies most of the wording. Three modes - write a new piece from a task, paraphrase an existing text from its content, or turn a text into a spoken YouTube narration script. English, Turkish and other European languages. Use when the user types /ghostdraft or $ghostdraft, asks for ghostdraft by name, or asks to run a text through the base-model pipeline. Not for ordinary writing or editing requests, since every run uses a paid GPU and takes several minutes.
-argument-hint: "[write | paraphrase | youtube] [task, or path to a text]"
+description: Drafts or rewrites prose with a two-model pipeline in which Claude or Codex plans and checks the piece and a base language model (TildeOpen-30B) supplies most of the wording. Two modes - construction of a new piece from a task, or paraphrase of an existing text from its content, in any format the user asks for (essay, memo, speech, video script). English, Turkish and other European languages. Use when the user types /ghostdraft or $ghostdraft, asks for ghostdraft by name, or asks to run a text through the base-model pipeline. Not for ordinary writing or editing requests, since every run uses a paid GPU and takes several minutes.
+argument-hint: "[construction | paraphrase] [task, or path to a text]"
 ---
 
 # Ghostdraft
@@ -23,16 +23,15 @@ G="/absolute/path/to/this/skill/scripts/ghostdraft"   # the folder you read this
 "$G" --help
 ```
 
-**If you are Codex**, add `--backend codex` after `write` or `paraphrase`, so the planner runs on the user's
+**If you are Codex**, add `--backend codex` after `construction` or `paraphrase`, so the planner runs on the user's
 ChatGPT login. Use `--backend claude` only if the user asks for Claude.
 
 ## 1. Choose the mode
 
 | The user wants | Command |
 |---|---|
-| A new piece from a task or notes | `write` |
-| An existing text said afresh, same content | `paraphrase FILE` |
-| An existing text as a script to say on camera | `paraphrase FILE --youtube` |
+| A new piece from a task or notes (also when they say "write") | `construction` |
+| An existing text said afresh, same content, in the same or another format | `paraphrase FILE` |
 
 If it isn't clear which text or what task they mean, ask before starting. Choose sensible defaults for
 everything else.
@@ -42,8 +41,10 @@ everything else.
 - Save the task or source text to a file with your file-writing tool, in a temp folder. This avoids
   shell quoting problems. If the user named a file, use that file as it is.
 - Sources must be plain text or Markdown. Convert a PDF or Word file to text first.
-- For `write`, put everything that matters in the task: language, length, reader, tone, and the facts to
-  use. The pipeline sees nothing else of this conversation.
+- For `construction`, put everything that matters in the task: language, length, reader, tone, format, and the facts to
+  use. For `paraphrase`, put what the user asked for in `-i`, or in `--instructions-file` if it is long.
+- The pipeline sees nothing else of this conversation, and it doesn't read AGENTS.md or CLAUDE.md. If the user has
+  style or format rules there that fit this piece, copy them in. Don't add format rules of your own.
 - Choose an output name in the user's current folder. `-o` never overwrites, so pick a new name.
 
 ## 3. Run it in the background
@@ -60,22 +61,38 @@ these makes it fail. In Codex, whose sandbox does so by default, request approva
 the sandbox from the start. In other agents, do the same if a sandbox is on.
 
 ```bash
-"$G" write -f task.md -o memo.md
-"$G" write -f task.md -o memo.md -c report.md notes.md      # -c last: documents it may quote
+"$G" construction -f task.md -o memo.md
+"$G" construction -f task.md -o memo.md -c report.md notes.md      # -c last: documents it may quote
 "$G" paraphrase source.md -o rewrite.md -i "British spelling, first person"
-"$G" paraphrase source.md -o script.md --youtube --minutes 6
+"$G" paraphrase source.md -o script.md --length 900 -i "A YouTube script, spoken to camera by one person"
 ```
 
 Options worth knowing (`--help` after a mode lists the rest):
 
 | Option | Mode | Meaning |
 |---|---|---|
-| `--copy 0.75` | all | Target share of the wording from the base model (narration: 0.60) |
+| `--copy 0.75` | all | Target share of the wording from the base model |
 | `--min-copy 80` | paraphrase | Hard minimum for that share. Off unless the user asks for it |
-| `--length 600` | paraphrase | Target length in words |
-| `--freedom hook\|cta\|loose` | youtube | `hook` (default): the opening may preview a later fact. `cta`: also one call to action. `loose`: also asides and light humour |
-| `--brief` | write | The task is detailed content notes, so its own wording isn't counted |
-| `--brief-only` | paraphrase | Only extract the content brief as JSON, without the GPU. `--from-brief FILE` reuses it |
+| `--length 600` | paraphrase | Target length in words. The default is about the source's length |
+| `--keep-headings` | paraphrase | Keep the source's section headings and the order of its points. Use it when the user wants the same structure |
+| `--temperature 1.2` | all | Fix the base model's temperature for every draw. Leave it out unless the user names one: the planner then chooses |
+| `--top-p 1 --min-p 0.02` | all | Let the base model use rarer words. Only if the user asks: it is untested |
+| `--budget 40` | all | Most draws from the base model. The default is 30 |
+| `--model NAME`, `--effort max` | all | The planner and how hard it thinks (`low` to `max`). The default effort is `xhigh` |
+| `--extract-model NAME` | paraphrase | The model that takes the source apart and checks the result |
+| `--seed 7` | paraphrase | Repeat the order of points of an earlier run. Works only with the same `--from-brief` file. The seed is in that run's README |
+| `--show` | all | Colour the printed text by which model wrote it. The run's `final.md` always has this |
+| `--brief` | construction | The task is detailed content notes, so its own wording isn't counted |
+| `--brief-only` | paraphrase | Only take the source apart into a brief (JSON), without the GPU. `--from-brief FILE` reuses it |
+
+The other commands, each with its own `--help`:
+
+| The user wants | Command |
+|---|---|
+| A paraphrase scored | `grade RUN`, with `--redo` to judge it again, or `grade --all`. No GPU |
+| Raw base-model text | `base "opening words" -n 5 -t 1.1 -m 200`: samples, temperature, tokens |
+| The GPU awake before a run | `warm` |
+| Past runs compared, or their reports rebuilt | `runs --last 5`, `report` |
 
 Each run costs GPU time and Claude or ChatGPT plan usage. Do one run per request, and ask before starting several.
 
@@ -83,7 +100,9 @@ Each run costs GPU time and Claude or ChatGPT plan usage. Do one run per request
 
 1. Read the output file.
 2. Check it against the task or source: facts, names, numbers, quotations, and whether a claim has
-   changed or been added. The base model can slip in details nobody asked for.
+   changed or been added. The base model can slip in details nobody asked for. For a paraphrase, supporting
+   details may be left out on purpose; the core points may not. The command's last lines say what its own check
+   against the source found: look at anything listed there.
 3. Don't polish the wording, because that replaces the text the user asked for with yours. Report
    problems with the exact line. Fix a plain factual error and say that you did.
 4. Reply with the file path, the share of base-model wording (in the last lines of the command's output)

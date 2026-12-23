@@ -4,13 +4,24 @@ What to know before changing Ghostdraft: how the base model behaves, why the des
 quality is measured, and what is still open. Numbers come from development runs in November and December 2026.
 Most rest on a handful of runs, so treat them as starting points and not as benchmarks.
 
-## Who owns which file
+## Where the engineering happens
 
-| Files | Maintained |
+Here. This repo is the source of the engine, its tests, the server and the docs. Up to V1 (tag `v1`) most of `ghostdraft/`
+was generated from a separate engine repo. That repo is retired: don't build from it into this one, because it lacks
+everything since V1. `ghostdraft/.build.json` stays only to protect against that. It holds the hashes of the V1 files, and
+the old build stops when they don't match. Don't update it.
+
+| Part | Where |
 |---|---|
-| `ghostdraft/*.py` except the two below, and `tests/test_cli.py`, `test_codex.py`, `test_paraphrase.py`, `test_splice.py` | Generated from a separate engine repo. `ghostdraft/.build.json` holds their hashes, and the build stops if one was edited here |
-| `ghostdraft/grade.py`, `ghostdraft/grade_prompts.py`, `tests/test_grade.py`, `tests/smoke_offline.py` | Here, by hand. `cli.py` and `report.py` pick up `grade` when it is present (`optional("grade")`) |
-| `SKILL.md`, `README.md`, `docs/`, `scripts/`, `server/` | Here, by hand |
+| Command line, base-model client, the construction loop | `ghostdraft/cli.py` |
+| Paraphrase: taking the source apart, the check at `submit` | `ghostdraft/paraphrase.py` |
+| Every prompt except the grader's | `ghostdraft/prompts.py` |
+| Borrowed spans, the copy rate, where the planner's own words sit | `ghostdraft/splice.py` |
+| Comparing a text with its source | `ghostdraft/textsim.py` |
+| Running the planner on Codex | `ghostdraft/codex.py` |
+| Run reports | `ghostdraft/report.py` |
+| Grading | `ghostdraft/grade.py`, `ghostdraft/grade_prompts.py` |
+| The GPU server and its tokenizer | `server/` |
 
 ## Rules that must hold
 
@@ -27,6 +38,32 @@ Most rest on a handful of runs, so treat them as starting points and not as benc
    script leaves connectors pointing at nothing.
 6. **The paraphrase source stays in memory** until the run ends. In the run folder, the planner could read it.
 
+7. **No modes per format.** A script, a speech or a letter is asked for in the task or in `-i`. A built-in format
+   guide would compete with the user's own.
+8. **Paraphrase uses the construction loop.** It takes `COPY`, `BUDGET`, `EFFORT` and `TAGS` from `cli.py`, and its
+   prompt is the construction prompt plus an addition. Tune the loop in one place.
+
+## Why paraphrase was rebuilt after V1
+
+In use, V1 paraphrases read as more machine-made than construction runs did. The cause was not measured. Reading the code
+suggested this:
+
+- **Too much was fixed.** Every claim, example and qualifier had to survive, in the source's sections. A given point
+  turns up in about one draw in four, so the planner patched in the rest in its own words.
+- **The base model was handed the notes**, which an assistant model wrote, and it imitates what it is handed.
+- **It ran on other settings** than construction: effort, budget, tags and draw length.
+
+Now one call works backwards from the source to the task behind it, and the construction loop does the rest. Fidelity
+moved from the brief to a check at `submit`:
+
+- **Only core points are fixed**, 4 to 12 depending on length. Everything else is optional material.
+- **`sample` refuses a prompt that repeats 8+ words of a note**, as it already did for the source.
+- **The check is limited to two reports**, because the judge is noisy. On a text with four planted errors it found all
+  four, twice, and it passed a clean one. It first flagged harmless images as inventions, which made the planner replace
+  base-model wording with its own, so the prompt now allows them.
+- **The copy rate hides where the planner's words sit.** Runs now also record the planner's longest unbroken stretch and
+  its largest share of one paragraph.
+
 ## How TildeOpen-30B behaves
 
 - **It holds a paragraph, not a section.** After about 150 to 200 tokens it drifts. Asked for a six-point section
@@ -38,7 +75,7 @@ Most rest on a handful of runs, so treat them as starting points and not as benc
   with fragments and wrote 61% of the text itself to join them.
 - **It repeats its prompt.** One recorded copy rate of 76% was really 61% once echoes were counted properly.
 - **It invents.** Look for extra names, figures, quotations from real people, and speaker labels such as `NARRATOR:`.
-- **Narration needs a seed.** With an empty transcript it wanders off topic or into multi-speaker documentaries.
+- **A spoken script needs a seed.** With an empty transcript it wanders off topic or into multi-speaker documentaries.
   With the first sentence or two written for it, it continues well.
 - **Temperature:** 1.0 or higher. Lower values make it repetitive.
 
@@ -77,7 +114,7 @@ and is the fallback for English work. OLMo-3-32B was weak in Turkish.
 "$G" grade RUN --redo   # ask the judge again
 ```
 
-Score = 100 × meaning × fluency, and × opening for narration. The formula is at the top of `grade.py`. Why it is
+Score = 100 × meaning × fluency. The formula is at the top of `grade.py`. Why it is
 built this way:
 
 - **The judge labels, code scores.** The judge returns verdicts with exact quotes, never a number. A label whose
@@ -108,12 +145,14 @@ prose and copy rate mean nothing, because the replayed samples don't continue th
 
 ## Open work
 
-1. **Check meaning before `submit`.** Grading happens after the run. Checking the draft against the brief inside the
-   loop, and returning invented or weakened claims to the planner, would fix them while samples are still available.
+1. **Compare the new paraphrase with V1** on the same sources, on `grade` and on how the text reads. So far it has only
+   run with replayed samples, which say nothing about prose.
 2. **Repair the joins.** Add a pass that reads only the sentences on either side of each join (`joins_of` finds them)
    and fixes references and transitions.
-3. **Compare offset and quote tags.** Run the same tasks both ways. Keep quote tags for `write` only if they save
+3. **Compare offset and quote tags.** Run the same tasks both ways. Move construction to quote tags only if they save
    time without hurting the prose. This needs GPU time.
 4. **Make the grader steadier.** Take the majority label over three judge calls, and measure the spread again.
-5. **Grade `write` runs.** The grader needs a source text. For `write`, the task's facts and requirements could take
+5. **Grade `construction` runs.** The grader needs a source text. For `construction`, the task's facts and requirements could take
    its place.
+6. **Test the sampling cut-off.** `top_p` 0.95 removes the least likely 5% of the probability at every word. Compare it
+   with `--top-p 1 --min-p 0.02` on raw `base` samples first, then on whole runs.

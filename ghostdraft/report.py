@@ -13,7 +13,7 @@ A run folder looks like this:
     data/             meta.json, events.jsonl (the trajectory, one event per line), transcript.jsonl
 
 Everything in the .md files is rebuilt from samples/ and data/, so the renderer can change and
-`ghostdraft report` regenerates all runs. events.jsonl is written live by `ghostdraft write`; runs made before
+`ghostdraft report` regenerates all runs. events.jsonl is written live by `ghostdraft construction`; runs made before
 it existed are converted from the Claude Code session transcript (see `import_transcript`).
 """
 
@@ -679,6 +679,12 @@ def _prompt_list(i: dict) -> list[str]:
     return [str(p) for p in ps] if ps else [i.get("prompt", "")]
 
 
+def _temperature(run: Run, i: dict) -> float:
+    """What a sample call was drawn at: the user's fixed value, else what the planner asked for."""
+    fixed = run.meta.get("temperature")
+    return fixed if fixed is not None else i.get("temperature", 1.05)
+
+
 def _prompt_details(i: dict) -> str:
     ps = _prompt_list(i)
     if len(ps) == 1:
@@ -705,7 +711,7 @@ def _call_summary(run: Run, c) -> tuple[str, str]:
     if c.name == "sample":
         k = len(_prompt_list(i))
         act = (f"sample · {k} prompts × n={i.get('n', 3)}" if "prompts" in i else f"sample · n={i.get('n', 4)}") \
-            + f" · T={i.get('temperature', 1.05)} · max {i.get('max_tokens', 200 if 'prompts' in i else 300)}"
+            + f" · T={_temperature(run, i)} · max {i.get('max_tokens', 200 if 'prompts' in i else 300)}"
         sc = next((s for s in run.sample_calls if s.call is c), None)
         if sc and not out:
             used = sum(1 for g in sc.gens if g in run.used)
@@ -774,7 +780,7 @@ def _render_call(run: Run, c, prev_assembled: list) -> str:
         sc = next((s for s in run.sample_calls if s.call is c), None)
         batch = "prompts" in i
         out.append(f"**sample** · " + (f"{len(_prompt_list(i))} prompts × " if batch else "")
-                   + f"n={i.get('n', 3 if batch else 4)} · temperature {i.get('temperature', 1.05)} · "
+                   + f"n={i.get('n', 3 if batch else 4)} · temperature {_temperature(run, i)} · "
                    f"max {i.get('max_tokens', 200 if batch else 300)} tokens{wait}"
                    + (f" · [call {sc.n}](samples.md#{slug(f'Call {sc.n}')})" if sc else ""))
         out.append(_prompt_details(i))
@@ -901,7 +907,7 @@ def render_samples(run: Run) -> str:
         batch = "prompts" in i
         L.append(f"| [{sc.n}](#{slug(f'Call {sc.n}')}) | {sc.step.n} | {clock(sc.call.t)} | "
                  + (f"{len(_prompt_list(i))}×{i.get('n', 3)}" if batch else f"{i.get('n', 4)}") + " | "
-                 f"{i.get('temperature', 1.05)} | {i.get('max_tokens', 200 if batch else 300)} | {gen_list(sc.gens)} | "
+                 f"{_temperature(run, i)} | {i.get('max_tokens', 200 if batch else 300)} | {gen_list(sc.gens)} | "
                  f"{sum(1 for g in sc.gens if g in run.used)} |")
 
     def sample_block(g: int) -> list[str]:
@@ -929,7 +935,7 @@ def render_samples(run: Run) -> str:
         L += ["---", "", f"## Call {sc.n}", "",
               f"step [{sc.step.n}](trajectory.md#{slug(step_label(sc.step))})"
               f" · at {clock(sc.call.t)} · " + (f"{len(_prompt_list(i))} prompts × " if batch else "")
-              + f"n={i.get('n', 3 if batch else 4)} · temperature {i.get('temperature', 1.05)} · "
+              + f"n={i.get('n', 3 if batch else 4)} · temperature {_temperature(run, i)} · "
               f"max {i.get('max_tokens', 200 if batch else 300)} tokens · waited {dur(sc.call.wait)}", "",
               _prompt_details(i), ""]
         for g in sc.gens:
@@ -977,14 +983,17 @@ def render_readme(run: Run) -> str:
               if m.get("min_copy") is not None else []),
             ("brief", "yes: copying from the task does not count" if m.get("brief") else "no"),
             ("sample budget", str(m.get("budget", "–"))),
+            *([("sampling", f"temperature {m.get('temperature') or 'chosen by the planner'}, "
+                            f"top_p {m['top_p']}, min_p {m.get('min_p', 0)}")] if "top_p" in m else []),
             ("context documents", ", ".join(f"gen {c['gen']} = {c['name']}" for c in ctx) if ctx else
              ", ".join(f"gen {g}" for g in sorted(run.input_ids - {1})) or "none"),
             ("thinking text", m.get("thinking_display", "omitted (only token counts were kept)"))]
     if m.get("mode") == "paraphrase":
+        made = (f"{m['core_points']} fixed points, {m.get('optional_points', 0)} optional, "
+                if "core_points" in m else f"{m.get('units', '?')} points, ")  # V1 briefs had one kind of point
         rows = [("mode", "paraphrase: the orchestrator worked from an extracted brief ([task.md](task.md)) and "
                          "never saw the source ([data/source.md](data/source.md))"),
-                *([("output", f"YouTube narration, freedom `{m.get('freedom')}`")] if m.get("format") == "youtube" else []),
-                ("paraphrase brief", f"{m.get('units', '?')} points, {m.get('must_keep', '?')} must-keep items, extracted by "
+                ("paraphrase brief", f"{made}{m.get('must_keep', '?')} must-keep items, extracted by "
                           f"{m.get('extract_model') or 'a saved brief'}, shuffled with seed {m.get('shuffle_seed')}"),
                 *rows]
     L += [f"| {k} | {esc(str(v)) if '`' not in str(v) and '](' not in str(v) else v} |" for k, v in rows]
@@ -1023,6 +1032,11 @@ def render_readme(run: Run) -> str:
                   f"{chip('Claude', 'claude')} **{own_t / n_tok:.0%}** · {chip('task and documents', 'input')} "
                   f"**{inp_t / n_tok:.0%}** of {n_tok:,} o200k tokens. By character: base model {base / total:.0%} · "
                   f"Claude {own / total:.0%} · inputs {inp / total:.0%}."]
+        if o := m.get("own_words"):
+            L += ["", f"The planner's longest unbroken stretch: {o['longest_run']} words"
+                  + (f" («{esc(o['longest_run_text'])}»)" if o["longest_run"] else "")
+                  + f". Its largest share of one paragraph: {o['worst_paragraph']:.0%}"
+                  + (f" («{esc(o['worst_paragraph_text'])}…»)" if o["worst_paragraph"] else "") + "."]
 
     if sp and m.get("mode") == "paraphrase":
         L += ["", *render_paraphrase_checks(run, sp)]
@@ -1077,6 +1091,9 @@ def render_paraphrase_checks(run: Run, sp: Spliced) -> list[str]:
          f"{p['pairs']} of {p['source_sentences']} source sentences have a mutual best match (near 1 = sentence-by-sentence rewrite) |",
          f"| order kept (Kendall's tau of matched pairs) | {'–' if p['order'] is None else p['order']} | "
          "1 = source order, 0 = rebuilt |"]
+    for k, r in enumerate(run.meta.get("reviews") or [], 1):
+        found = "; ".join(f"{x['type']}: {x['note']}" for x in r["problems"]) or r.get("error") or "nothing wrong"
+        L += [*(["", "Content checks at submit, against the source:", ""] if k == 1 else []), f"{k}. {esc(found)}"]
     if grade := optional("grade"):
         L += grade.render_scores(run)
     return L
@@ -1141,11 +1158,11 @@ def render_index(runs_dir: Path) -> None:
                     f"{m.get('sample_calls', '–')} → {m.get('samples_drawn', '–')} | "
                     f"{m.get('locate_calls', '–')} | {m.get('check_calls', '–')} | {m.get('tags', 'offset')}"
                     f"{' · paraphrase' if m.get('mode') == 'paraphrase' else ''}"
-                    f"{' · youtube' if m.get('format') == 'youtube' else ''} | "
+                    " | "
                     f"{f'${cost:.2f}' if cost else '–'} |")
     L = ["# GHOSTDRAFT runs", "",
          f"{len(rows)} runs, newest first. Each run's overview links to its trajectory, samples and final text. "
-         "Rebuilt after every `ghostdraft write` or `ghostdraft paraphrase`; `ghostdraft report` rebuilds everything.", "",
+         "Rebuilt after every `ghostdraft construction` or `ghostdraft paraphrase`; `ghostdraft report` rebuilds everything.", "",
          f"| run | task | {'grade | ' if grade else ''}copied | tokens | steps | time | sample calls → samples | locate | check | tags | cost |",
          f"|---|---|{'---:|' if grade else ''}---:|---:|---:|---:|---:|---:|---:|---|---:|", *rows, "",
          *([grade.INDEX_NOTE] if grade else []),
