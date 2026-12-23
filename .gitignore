@@ -1,5 +1,6 @@
 .venv/
 .env
-runs/
+runs
+.claude/
 __pycache__/
 .DS_Store
