@@ -29,7 +29,7 @@ import random
 import sys
 from pathlib import Path
 
-from . import textsim
+from . import codex, textsim
 from .prompts import EXTRACT, EXTRACT_RETRY, build_paraphrase_prompt
 
 DEFAULT_EXTRACT_MODEL = "claude-sonnet-5-5"
@@ -123,7 +123,10 @@ def unchain(brief: dict) -> list[int]:
 
 
 async def _ask(model: str, system: str, prompt: str) -> tuple[str, float]:
-    """One single-turn Claude call with no tools. Returns the reply text and its API-equivalent cost."""
+    """One single-turn call with no tools. Returns the reply text and its API-equivalent cost
+    (0 on Codex, which has no per-run price)."""
+    if codex.handles(model):
+        return await codex.ask(model, system, prompt), 0.0
     from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
     options = ClaudeAgentOptions(
         model=model, effort="medium", system_prompt=system, tools=[], allowed_tools=[], mcp_servers={},
@@ -259,7 +262,9 @@ async def paraphrase(args: argparse.Namespace) -> None:
     source = Path(args.source).read_text(encoding="utf-8")
     instructions = (Path(args.instructions_file).read_text(encoding="utf-8") if args.instructions_file
                     else args.instructions or "")
-    cli.subscription_login()
+    args.model = cli.resolve_model(args.model, args.backend)
+    args.extract_model = args.extract_model or (args.model if codex.handles(args.model) else DEFAULT_EXTRACT_MODEL)
+    cli.subscription_login(args.model)
 
     if args.from_brief:
         raw = parse_brief(Path(args.from_brief).read_text(encoding="utf-8"))
@@ -275,7 +280,8 @@ async def paraphrase(args: argparse.Namespace) -> None:
     if args.brief_only:
         print(json.dumps(raw, indent=2, ensure_ascii=False))
         cli.save_out(out, json.dumps(raw, indent=2, ensure_ascii=False))
-        cli.log(f"\nbrief cost ${record['cost_usd']:.2f} API-equivalent. Check it, then run:\n"
+        spent = "" if codex.handles(args.extract_model) else f"brief cost ${record['cost_usd']:.2f} API-equivalent. "
+        cli.log(f"\n{spent}Check it, then run:\n"
                 f"  ghostdraft paraphrase {args.source} --from-brief BRIEF.json")
         return
 
@@ -329,7 +335,7 @@ async def paraphrase(args: argparse.Namespace) -> None:
         (run_dir / cli.report.DATA / "source.md").write_text(source, encoding="utf-8")
         cost = meta.get("api_equivalent_cost_usd")
         meta["extract_cost_usd"] = round(record["cost_usd"], 4)
-        meta["total_cost_usd"] = round((cost or 0) + record["cost_usd"], 4)
+        meta["total_cost_usd"] = None if codex.handles(args.model) else round((cost or 0) + record["cost_usd"], 4)
         if sp is not None:
             meta["paraphrase"] = paraphrase_checks(sp.text, source, keep)
         if args.min_copy is not None:
@@ -351,7 +357,7 @@ async def paraphrase(args: argparse.Namespace) -> None:
     ))
 
 
-def add_parser(sub, default_model: str) -> None:
+def add_parser(sub) -> None:
     import asyncio
     p = sub.add_parser("paraphrase", help="rewrite a text from an extracted brief (the source stays hidden)")
     p.add_argument("source", help="file holding the text to paraphrase")
@@ -366,8 +372,11 @@ def add_parser(sub, default_model: str) -> None:
                         f"and up to {FLOOR_EXTRA} extra sample calls are allowed while it is unmet (default: none)"),
     p.add_argument("--budget", type=int, default=20, help="max sample calls, each up to 4 prompts (default 20)")
     p.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
-    p.add_argument("--model", default=default_model)
-    p.add_argument("--extract-model", default=DEFAULT_EXTRACT_MODEL)
+    p.add_argument("--model", help="the orchestrator (default: Opus on claude, Astra on codex)")
+    p.add_argument("--extract-model", help="reads the source (default: Sonnet on claude, the orchestrator on codex)")
+    p.add_argument("--backend", choices=["claude", "codex"],
+                   help="your Claude login, or your ChatGPT login through Codex "
+                        "(default: codex when started from inside Codex, else claude)")
     p.add_argument("--tags", default="quote", choices=["offset", "quote"],
                    help="quote (default here: no locate turns) or offset")
     p.add_argument("--seed", type=int, help="shuffle seed (default: random, recorded in meta.json)")

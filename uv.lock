@@ -375,16 +375,20 @@ source = { editable = "." }
 dependencies = [
     { name = "claude-agent-sdk" },
     { name = "httpx" },
+    { name = "mcp" },
     { name = "python-dotenv" },
     { name = "tiktoken" },
+    { name = "uvicorn" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "claude-agent-sdk", specifier = ">=0.2.189" },
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "mcp", specifier = ">=2.0" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "tiktoken", specifier = ">=0.14.0" },
+    { name = "uvicorn", specifier = ">=0.30" },
 ]
 
 [[package]]

@@ -1,14 +1,16 @@
 [project]
 name = "ghostdraft"
 version = "0.1.0"
-description = "Claude plans and assembles the text; a base language model supplies most of the wording"
+description = "Claude or Codex plans and assembles the text; a base language model supplies most of the wording"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "claude-agent-sdk>=0.2.189",
     "httpx>=0.29.0",
+    "mcp>=2.0",
     "python-dotenv>=1.2.4",
     "tiktoken>=0.14.0",
+    "uvicorn>=0.30",
 ]
 
 [project.scripts]

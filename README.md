@@ -1,7 +1,7 @@
 # Ghostdraft
 
-An agent skill for drafting prose with two models. Claude Opus plans the piece and checks it. A base language
-model, TildeOpen-30B, supplies most of the wording, which is spliced in word for word.
+An agent skill for drafting prose with two models. A planner (Claude Opus, or GPT-6-Astra through Codex) plans
+the piece and checks it. A base language model, TildeOpen-30B, supplies most of the wording, which is spliced in word for word.
 
 It works in **Claude Code**, **OpenAI Codex** and **Google Antigravity**, and can:
 - **write** a new piece from a task
@@ -11,10 +11,14 @@ It works in **Claude Code**, **OpenAI Codex** and **Google Antigravity**, and ca
 ## What you need
 
 - macOS or Linux, with [uv](https://docs.astral.sh/uv/)
-- **A Claude Pro or Max subscription, whichever agent you use.** Codex or Antigravity only starts the run. The
-  engine itself calls Claude through your Claude Code login: install
-  [Claude Code](https://code.claude.com/docs), run `claude` once, and sign in with `/login`. An
-  `ANTHROPIC_API_KEY` is ignored.
+- **One of two logins for the planner:**
+  - **Codex, with ChatGPT.** Install the [Codex command line](https://developers.openai.com/codex/cli) and run
+    `codex login`. A run started from inside Codex uses this. An `OPENAI_API_KEY` is ignored.
+  - **Claude Pro or Max.** Install [Claude Code](https://code.claude.com/docs), run `claude` once, and sign in with
+    `/login`. Runs started anywhere else use this, including from Claude Code and Antigravity. An
+    `ANTHROPIC_API_KEY` is ignored.
+
+  `--backend codex` or `--backend claude` overrides the choice.
 - **Your own TildeOpen-30B endpoint.** This repo has a script that deploys one on [Modal](https://modal.com), or you
   can bring your own (see [The endpoint](#the-endpoint)). You pay for the GPU time.
 
@@ -100,7 +104,7 @@ GPU needs to start.
 
 ### Sandboxes
 
-A run needs the network, your Claude login, and write access to `~/.ghostdraft`. By default Codex blocks the network
+A run needs the network, your Codex or Claude login, and write access to `~/.ghostdraft`. By default Codex blocks the network
 and writes outside the project folder, so it should ask to run the command outside its sandbox. Approve that for the
 ghostdraft command. If you have turned on a sandbox in Claude Code or Antigravity, allow the command there too.
 

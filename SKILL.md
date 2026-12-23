@@ -1,6 +1,6 @@
 ---
 name: ghostdraft
-description: Drafts or rewrites prose with a two-model pipeline in which Claude plans and checks the piece and a base language model (TildeOpen-30B) supplies most of the wording. Three modes - write a new piece from a task, paraphrase an existing text from its content, or turn a text into a spoken YouTube narration script. English, Turkish and other European languages. Use when the user types /ghostdraft or $ghostdraft, asks for ghostdraft by name, or asks to run a text through the base-model pipeline. Not for ordinary writing or editing requests, since every run uses a paid GPU and takes several minutes.
+description: Drafts or rewrites prose with a two-model pipeline in which Claude or Codex plans and checks the piece and a base language model (TildeOpen-30B) supplies most of the wording. Three modes - write a new piece from a task, paraphrase an existing text from its content, or turn a text into a spoken YouTube narration script. English, Turkish and other European languages. Use when the user types /ghostdraft or $ghostdraft, asks for ghostdraft by name, or asks to run a text through the base-model pipeline. Not for ordinary writing or editing requests, since every run uses a paid GPU and takes several minutes.
 argument-hint: "[write | paraphrase | youtube] [task, or path to a text]"
 ---
 
@@ -10,7 +10,7 @@ Arguments: $ARGUMENTS
 
 (If the line above shows only a placeholder, take the request from the user's message.)
 
-Claude Opus plans the piece, draws passages from a base model and splices the good ones in word for
+A planner model (Claude, or GPT through Codex) plans the piece, draws passages from a base model and splices the good ones in word for
 word. It writes only the connecting words and the facts itself. You start the run, wait, then check the
 result. Don't write the piece yourself.
 
@@ -22,6 +22,9 @@ is that path. Set it in the same command that uses it:
 G="/absolute/path/to/this/skill/scripts/ghostdraft"   # the folder you read this SKILL.md from
 "$G" --help
 ```
+
+**If you are Codex**, add `--backend codex` after `write` or `paraphrase`, so the planner runs on the user's
+ChatGPT login. Use `--backend claude` only if the user asks for Claude.
 
 ## 1. Choose the mode
 
@@ -52,7 +55,7 @@ command may last, so run it in the background. Tell the user it has started and 
 - **Codex, Antigravity and others:** keep the command running as a background terminal and check it about once
   a minute until it exits. Don't start it again because it is quiet.
 
-The run needs the network, the user's Claude login, and write access to `~/.ghostdraft`. A sandbox that blocks
+The run needs the network, the user's Codex or Claude login, and write access to `~/.ghostdraft`. A sandbox that blocks
 these makes it fail. In Codex, whose sandbox does so by default, request approval to run this command outside
 the sandbox from the start. In other agents, do the same if a sandbox is on.
 
@@ -74,7 +77,7 @@ Options worth knowing (`--help` after a mode lists the rest):
 | `--brief` | write | The task is detailed content notes, so its own wording isn't counted |
 | `--brief-only` | paraphrase | Only extract the content brief as JSON, without the GPU. `--from-brief FILE` reuses it |
 
-Each run costs GPU time and Claude usage. Do one run per request, and ask before starting several.
+Each run costs GPU time and Claude or ChatGPT plan usage. Do one run per request, and ask before starting several.
 
 ## 4. Check and hand over
 
@@ -96,7 +99,8 @@ Report what happened and stop. Don't retry in a loop, because each attempt costs
 | `base model HTTP 401` | The key in `~/.ghostdraft/.env` is out of date. The user has to update it |
 | Connection error, or still nothing after 20 minutes | A sandbox is blocking the network, the GPU server is down, or its credit has run out. Rule out the sandbox, then have the user check their GPU host's dashboard |
 | `Operation not permitted` or `Read-only file system` | A sandbox is blocking the run. Ask to run it outside the sandbox |
-| Claude login or usage-limit error | The engine uses the user's Claude Code login, whichever agent started it. The user runs `claude` and `/login`, or waits for the limit to reset |
+| Claude login or usage-limit error | The user runs `claude` and `/login`, or waits for the limit to reset |
+| `Codex failed` or `Codex command line not found` | The user installs the Codex command line and runs `codex login`, or waits for the plan limit to reset |
 | `No submission` | The run ended without a finished text. Offer one retry with a higher `--budget` |
 | `-o: ... already exists` | Choose another file name. Nothing was spent |
 

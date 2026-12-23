@@ -21,7 +21,7 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
-from . import optional, report
+from . import codex, optional, report
 from .prompts import build_system_prompt
 from .splice import Spliced, locate_spans, render_ansi, sample_path, splice
 
@@ -137,8 +137,27 @@ def save_out(out: Path | None, text: str) -> None:
         log(f"warning: could not save to {out}: {e}")
 
 
-def subscription_login() -> None:
-    if os.environ.pop("ANTHROPIC_API_KEY", None):
+def resolve_model(model: str | None, backend: str | None, claude_default: str = DEFAULT_MODEL) -> str:
+    """The orchestrator's model. It also decides what runs it: Claude, or Codex on a ChatGPT login.
+    Without --model or --backend, a run started from inside Codex uses Codex."""
+    backend = backend or os.environ.get("GHOSTDRAFT_BACKEND")
+    if not model:
+        backend = backend or ("codex" if os.environ.get("CODEX_THREAD_ID") else "claude")
+        if backend not in ("claude", "codex"):
+            sys.exit(f"GHOSTDRAFT_BACKEND must be claude or codex, not {backend!r}.")
+        return codex.DEFAULT_MODEL if backend == "codex" else claude_default
+    if backend and (backend == "codex") != codex.handles(model):
+        sys.exit(f"--model {model} does not run on the {backend} backend.")
+    return model
+
+
+def subscription_login(model: str) -> None:
+    if codex.handles(model):
+        try:
+            codex.find_codex()
+        except RuntimeError as e:
+            sys.exit(str(e))
+    elif os.environ.pop("ANTHROPIC_API_KEY", None):
         log("note: ANTHROPIC_API_KEY ignored; running on your Claude subscription login.")
 
 
@@ -155,7 +174,8 @@ async def write(args: argparse.Namespace) -> None:
     task = Path(args.file).read_text(encoding="utf-8") if args.file else args.task
     if not task:
         sys.exit("Give a task as an argument or with -f FILE.")
-    subscription_login()
+    args.model = resolve_model(args.model, args.backend)
+    subscription_login(args.model)
     run_dir = new_run_dir(task)
     context_files: list[tuple[int, str]] = []
     for i, p in enumerate(args.context or [], start=2):
@@ -404,6 +424,7 @@ async def orchestrate(job: Job) -> None:
             "submitted": sp is not None, "stop": stop or getattr(result, "subtype", None),
             "mode": "write",
             "model": job.model, "effort": job.effort, "base_model": "TildeAI/TildeOpen-30b",
+            "backend": "codex" if on_codex else "claude",
             "tags": job.tags, "brief": 1 in exclude, "budget": job.budget,
             "context_files": [{"gen": g, "name": n} for g, n in context_files],
             "thinking_display": "summarized",
@@ -436,9 +457,22 @@ async def orchestrate(job: Job) -> None:
         report.render_run(run_dir)
         report.render_index(RUNS)
 
+    on_codex = codex.handles(job.model)
+    if on_codex:
+        instructions = run_dir / report.DATA / "codex_instructions.md"
+        instructions.write_text(job.system_prompt + "\n\n" + codex.READ_NOTE, encoding="utf-8")
+        codex_tools = [t_sample, t_locate, t_check, t_submit, codex.read_tool(samples, sample_path)]
+
     try:
-        async def consume(prompt: str, opts) -> None:
+        async def consume(prompt: str, resume: str | None = None) -> None:
             nonlocal result
+            if on_codex:
+                result = await codex.run(prompt=prompt, instructions=instructions, tools=codex_tools,
+                                         model=job.model, effort=job.effort, cwd=run_dir, events=events,
+                                         log=log, verbose=job.verbose, resume=resume)
+                results.append(result)
+                return
+            opts = dataclasses.replace(options, resume=resume) if resume else options
             async for msg in query(prompt=prompt, options=opts):
                 events.record(msg)
                 if isinstance(msg, AssistantMessage):
@@ -451,7 +485,7 @@ async def orchestrate(job: Job) -> None:
                     result = msg
                     results.append(msg)
 
-        await consume(task, options)
+        await consume(task)
         sid = getattr(result, "session_id", None)
         if job.min_copy is not None and st["final"] is None and sid:
             # With a copy floor a submission is required: one more message in the same session, never trimming by code.
@@ -463,10 +497,10 @@ async def orchestrate(job: Job) -> None:
                      + (f"You have {left} sample calls left." if left else
                         "The sample calls are used up, so a missing must-keep item no longer blocks submit.")
                      + " Do not end your turn without an accepted submit.")
-            log("  no submission: asking Claude once more to submit at the floor", dim=True)
+            log("  no submission: asking once more for a submit at the floor", dim=True)
             events.add("nudge", text=nudge)
             st["nudged"] = True
-            await consume(nudge, dataclasses.replace(options, resume=sid))
+            await consume(nudge, sid)
     except BaseException as e:
         stop = f"{type(e).__name__}: {e}"
         raise
@@ -577,7 +611,10 @@ def main() -> None:
     w.add_argument("--copy", type=float, default=0.75, help="target share of tokens from base model/docs (default 0.75)")
     w.add_argument("--budget", type=int, default=30, help="max sample calls (default 30)")
     w.add_argument("--effort", default="xhigh", choices=["low", "medium", "high", "xhigh", "max"])
-    w.add_argument("--model", default=DEFAULT_MODEL)
+    w.add_argument("--model", help=f"default {DEFAULT_MODEL}, or {codex.DEFAULT_MODEL} on codex")
+    w.add_argument("--backend", choices=["claude", "codex"],
+                   help="what plans the piece: your Claude login, or your ChatGPT login through Codex "
+                        "(default: codex when started from inside Codex, else claude)")
     w.add_argument("--tags", default="offset", choices=["offset", "quote"],
                    help="offset: <copy gen= c0= c1=/> found with `locate`; "
                         "quote: <copy gen=N>exact text</copy>, checked verbatim, no lookups")
@@ -586,7 +623,7 @@ def main() -> None:
     w.set_defaults(fn=lambda a: asyncio.run(write(a)))
 
     from .paraphrase import add_parser as add_paraphrase
-    add_paraphrase(sub, DEFAULT_MODEL)
+    add_paraphrase(sub)
 
     if grade := optional("grade"):
         grade.add_parser(sub)
