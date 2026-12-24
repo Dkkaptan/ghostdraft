@@ -241,6 +241,21 @@ class Commands(unittest.TestCase):
         self.assertIn("credits left: 0", self.skill("credits").stdout)
         self.assertEqual(Ledger(str(self.dir / "ledger.db")).person("ayse")["credits"], 0)  # on disk, so a restart keeps it
 
+    def test_only_somebody_who_never_wrote_can_be_deleted(self) -> None:
+        for name in ("Ayşe", "Ayşe K"):
+            self.owner("add", name, "5")
+        self.gateway.ledger.begin("ayse-k", RUN)
+        with mock.patch.object(manage, "backup") as backup:
+            self.assertIn("ayse is deleted", self.owner("remove", "Ayşe"))
+            backup.assert_called_once()
+            for name in ("Ayşe K", "nobody"):
+                with self.assertRaisesRegex(SystemExit, "Refused"):
+                    self.owner("remove", name)
+        self.assertEqual([p["name"] for p in self.gateway.ledger.overview()], ["ayse-k"])
+        self.assertEqual({c["name"] for c in self.gateway.ledger.activity(1)["changes"]}, {"ayse-k"})
+        self.assertNotIn("| ayse |", (self.dir / "customers.md").read_text(encoding="utf-8"))
+        self.assertIn("not valid", self.skill("connect", self.url, make_code(SECRET, "ayse")).stderr)
+
     def test_a_wrong_code_changes_nothing(self) -> None:
         for argv in ((self.url, "gd_x_1"), (self.url, make_code(SECRET, "nobody")), ("http://evil.example", make_code(SECRET, "a"))):
             self.assertEqual(self.skill("connect", *argv).returncode, 1)

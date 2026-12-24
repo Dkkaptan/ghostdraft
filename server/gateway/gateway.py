@@ -148,6 +148,11 @@ class Gateway:
             self.ledger.change(name, int(a["amount"]), a.get("note") or "")
         elif what == "block":
             self.ledger.block(name, bool(a["blocked"]))
+        elif what == "remove":
+            if not self.ledger.remove(name):
+                raise Refused(409, f"{name} has written pieces, so their record is kept. Use `block` instead.")
+            await self.save()
+            return {"name": name}
         elif what != "code":
             raise Refused(404, "Unknown.")
         await self.save()

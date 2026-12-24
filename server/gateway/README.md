@@ -35,6 +35,7 @@ You can also ask Claude Code or Codex for these in plain words, in this folder.
 | See everybody | `scripts/admin people` |
 | See pieces and payments | `scripts/admin activity --days 7` |
 | Shut somebody out, or let them back in | `scripts/admin block "Ayşe"`, `scripts/admin unblock "Ayşe"` |
+| Delete somebody added by mistake, who never wrote anything | `scripts/admin remove "Ayşe"` |
 | See a setup message again | `scripts/admin message "Ayşe"` |
 | Save a copy of the ledger | `scripts/admin backup` |
 
@@ -42,5 +43,6 @@ You can also ask Claude Code or Codex for these in plain words, in this folder.
   rewrites it (`scripts/admin people` refreshes it), and git ignores it. Don't share it: a code is as good as a key.
 - **A credit** covers a piece of up to 40 calls. It is given back by itself only if the base model never answered. If a piece
   failed for another reason, give it back with `credits`.
-- **A leaked code:** block the name, and add the person under a new one, such as "Ayşe 2".
+- **Deleting is not blocking.** Codes come from the name, so adding a deleted name again brings the same code back to life.
+- **A leaked code:** block the name (don't delete it), and add the person under a new one, such as "Ayşe 2".
 - **Updates:** run `deploy` when nobody is writing. For a moment the old and the new program both have the ledger open.

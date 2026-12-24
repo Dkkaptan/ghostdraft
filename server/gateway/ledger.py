@@ -55,6 +55,15 @@ class Ledger:
     def block(self, name: str, blocked: bool) -> None:
         self.db.execute("UPDATE people SET blocked = ? WHERE name = ?", (int(blocked), name))
 
+    def remove(self, name: str) -> bool:
+        """Delete somebody added by mistake, with their credit notes. False if they have used the server: their
+        pieces are the owner's record of what the GPU was used for, so such a person can only be blocked."""
+        if self._one("SELECT 1 FROM pieces WHERE name = ?", name):
+            return False
+        self.db.execute("DELETE FROM changes WHERE name = ?", (name,))
+        self.db.execute("DELETE FROM people WHERE name = ?", (name,))
+        return True
+
     def overview(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("""
             SELECT p.name, p.credits, p.blocked, COUNT(w.id) AS pieces, COALESCE(SUM(w.credits), 0) AS spent,

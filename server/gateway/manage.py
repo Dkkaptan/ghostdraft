@@ -10,6 +10,7 @@
     scripts/admin people                                  credits, pieces, GPU time and last use of everybody
     scripts/admin activity --days 7                       pieces and payments of the last days
     scripts/admin block "Ayşe"  /  scripts/admin unblock "Ayşe"
+    scripts/admin remove "Ayşe"                           delete somebody who never wrote anything; saves a backup first
     scripts/admin message "Ayşe"                          her setup message again
     scripts/admin backup                                  save a copy of the ledger on this computer
 
@@ -156,6 +157,13 @@ def block(a: argparse.Namespace) -> None:
     save_customers()
 
 
+def remove(a: argparse.Namespace) -> None:
+    call("code", {"name": a.name})  # stops here if there is nobody of that name
+    backup(a)
+    print(f"{call('remove', {'name': a.name})['name']} is deleted.")
+    save_customers()
+
+
 def again(a: argparse.Namespace) -> None:
     print(message(read(SETTINGS)["ADDRESS"], call("code", {"name": a.name})["code"]))
 
@@ -204,6 +212,7 @@ def main() -> None:
     command("activity", activity).add_argument("--days", type=float, default=7)
     command("block", block, "name")
     command("unblock", block, "name")
+    command("remove", remove, "name")
     command("message", again, "name")
     command("backup", backup)
     args = ap.parse_args()
