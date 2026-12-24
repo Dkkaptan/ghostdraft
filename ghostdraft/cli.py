@@ -98,8 +98,6 @@ class Job:
     top_p: float = TOP_P
     min_p: float = MIN_P
     meta: dict = field(default_factory=dict)  # extra fields for meta.json
-    check_prompt: Callable[[str], str | None] | None = None  # reason to refuse a sample prompt
-    check_text: Callable[[Spliced], list[str]] | None = None  # extra lines for check_copy_rate
     block_submit: Callable[[str, bool], str | None] | None = None  # (text, samples spent) -> reason to refuse
     review: Callable[[str, int], Awaitable[str | None]] | None = None  # last check, by a model: (text, calls left)
     min_copy: float | None = None  # hard floor on the copy rate: submit refuses anything below it
@@ -217,7 +215,7 @@ async def orchestrate(job: Job) -> None:
     lm = BaseLM(uuid.uuid4().hex)
     lm.top_p, lm.min_p = job.top_p, job.min_p
     st = {"next": 2 + len(context_files), "calls": 0, "drawn": 0, "final": None, "draft": None,
-          "locate_calls": 0, "located_spans": 0, "check_calls": 0, "refused_prompts": 0,
+          "locate_calls": 0, "located_spans": 0, "check_calls": 0,
           "prompt_of": {},  # gen -> the prompt it continued (for the prompt-echo rule in splice)
           "last_rate": None, "floor_refusals": 0}
     warm_task = asyncio.create_task(lm.warm())  # boot the GPU while Opus reads the task
@@ -264,10 +262,6 @@ async def orchestrate(job: Job) -> None:
                            f"{job.min_copy:.0%} floor) is used up. Reach the floor with what you have, by "
                            "replacing your own words with base-model wording, and submit.")
             return err(f"Sample budget of {job.budget} calls is used up. Assemble and submit.")
-        if job.check_prompt and (why := job.check_prompt(prompt)):
-            st["refused_prompts"] += 1
-            log(f"  sample refused: the prompt {why}", dim=True)
-            return err(f"Not sampled, no budget used: the prompt {why}")
         st["calls"] += 1
         n, temp, mx = _num(a.get("n"), int, 4), _num(a.get("temperature"), float, 1.05), \
             _num(a.get("max_tokens"), int, 300)
@@ -339,8 +333,6 @@ async def orchestrate(job: Job) -> None:
         if sp.echoed:
             msg += (f"{sp.echoed} tokens of the copied spans repeat 6+ words of the prompt that produced them "
                     "(your notes or frame), so they count as your own words.\n")
-        if job.check_text:
-            msg += "".join(line + "\n" for line in job.check_text(sp))
         return ok(msg + "\n--- assembled text ---\n" + sp.text)
 
     @tool("submit", "Submit the final draft (with <copy> tags). Rejected if any tag fails to resolve.", {"draft": str})
@@ -435,8 +427,6 @@ async def orchestrate(job: Job) -> None:
             "session_id": getattr(result, "session_id", None),
         }
         meta.update(job.meta)
-        if job.check_prompt:
-            meta["refused_prompts"] = st["refused_prompts"]
         if job.min_copy is not None:
             meta.update(min_copy=job.min_copy, extra_budget=job.extra_budget, floor_refusals=st["floor_refusals"],
                         nudged=st.get("nudged", False), result_costs=[r.total_cost_usd for r in results],
@@ -488,7 +478,7 @@ async def orchestrate(job: Job) -> None:
                      "replacing or cutting your own words; drop supporting details, or a point, if that is what "
                      "it takes: in this run the floor outranks completeness. "
                      + (f"You have {left} sample calls left." if left else
-                        "The sample calls are used up, so a missing must-keep item no longer blocks submit.")
+                        "The sample calls are used up, so a missing heading no longer blocks submit.")
                      + " Do not end your turn without an accepted submit.")
             log("  no submission: asking once more for a submit at the floor", dim=True)
             events.add("nudge", text=nudge)

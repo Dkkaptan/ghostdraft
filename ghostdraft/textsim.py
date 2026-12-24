@@ -1,8 +1,7 @@
 """Compare a text with a source it must not echo: shared word runs, must-keep items, sentence plan.
 
-Used by `ghostdraft paraphrase`: on the brief (notes must not reuse the source's wording), on sample
-prompts (the base model must not be handed the source's sentences), and on the final text (did the
-source's wording or sentence plan survive). Everything here is a measurement or a guard; nothing
+Used by `ghostdraft paraphrase`: on the request made from the source (it must not reuse the source's
+wording) and on the final text (did the source's wording or sentence plan survive). Everything here is a measurement or a guard; nothing
 here changes what the splicer counts as copied.
 """
 

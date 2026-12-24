@@ -1,24 +1,20 @@
-"""`ghostdraft paraphrase`: take a text apart into a writing task, then construct a new piece from it.
+"""`ghostdraft paraphrase`: work out the request behind a text, then run `construction` on that request.
 
-Up to V1 the writer got a brief with every claim, example and qualifier of the source, in the source's
-sections, and had to place them all. So many fixed points left the base model little to decide, and
-Claude patched in what the draws lacked. Now this mode is a `construction` run with one step before it
-and one check after it:
+1. backtranslate  one single-turn call (Sonnet by default) reads the source and returns the request that would
+                  have led to it: an instruction, plus the few facts it rests on. It is capped at a fraction of
+                  the source's length. A script checks it; one retry with the problems listed.
+2. construct      the construction loop with its own settings (cli.COPY, BUDGET, EFFORT, TAGS) and its own
+                  prompt. The planner is told nothing about a source, and no rule is added.
+3. review         at `submit`, one call compares the text with the source and returns what the request asked
+                  for and is missing, and claims that are changed or invented. The planner hears of it only
+                  if there is something to repair. After REVIEW_ROUNDS reports the text is accepted, and what was
+                  last reported is shown at the end of the run.
 
-1. extract    one single-turn call (Sonnet by default) works out the task that would have led to the
-              source, and sorts its content: a few core points (fixed), optional material (the writer's
-              choice), must-keep items the core rests on. Section headings and order are dropped unless
-              --keep-headings asks for them or the content is a sequence (a story, a procedure).
-              A script checks the result; one retry with the problems listed.
-2. construct  the construction loop with its own settings (cli.COPY, BUDGET, EFFORT, TAGS) and prompt,
-              plus a page on what is fixed. `sample` refuses prompts that hand the base model the source's
-              sentences or the task's notes.
-3. review     at `submit`, one call compares the text with the source and returns core points that are
-              missing or changed and claims that are invented. The writer repairs them while it still has
-              sample calls. After REVIEW_ROUNDS reports the text is accepted, and what was last
-              reported is shown at the end of the run.
+Why so little: up to V2 step 1 took the source apart into core points, limits, optional material and must-keep
+items. For a 239-word text that made a 355-word task, an outline of the whole piece, and the planner
+rebuilt the original's order from it and patched in what the draws lacked.
 
-The writer never sees the source: its wording and order would come back. The source is held in memory
+The planner never sees the source: its wording and order would come back. The source is held in memory
 during the run and written to data/source.md only when it ends, so Read/Grep/Glob cannot reach it.
 """
 
@@ -27,20 +23,20 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import re
 import sys
 from pathlib import Path
 
 from . import account, codex, textsim
-from .prompts import EXTRACT, EXTRACT_RETRY, REVIEW, build_paraphrase_prompt
-from .splice import Spliced, own_words
+from .prompts import BACKTRANSLATE, BACKTRANSLATE_RETRY, REVIEW, build_paraphrase_prompt
 
 DEFAULT_EXTRACT_MODEL = "claude-sonnet-5-5"  # also makes the content check
-BRIEF_RUN = 5    # a note sharing this many consecutive words with the source is flagged
-PROMPT_RUN = 8   # a sample prompt sharing this many with the source or a note is refused
-FINAL_WARN = 6   # check_copy_rate reports a shared run of this length in the assembled text
+BRIEF_RUN = 6    # a request sharing this many consecutive words with the source is flagged
 FINAL_BLOCK = 8  # submit is refused while the text shares a run this long with the source
 FLOOR_EXTRA = 10  # with --min-copy: sample calls allowed past --budget while the floor is unmet
-WORDS_PER_CORE = 110  # one core point per this many source words, between 4 and 12
+REQUEST_SHARE, REQUEST_MIN, REQUEST_MAX = 0.3, 90, 300  # words of the request, against the source's words
+ASK_SHARE = 0.75  # the model is told this share of the limit, because it overshoots any number it is given
+HEADING_WORDS = 15  # with --keep-headings: extra words allowed per section
 REVIEW_ROUNDS = 2  # content checks at submit; the judge is noisy, so it cannot block for ever
 
 
@@ -53,11 +49,16 @@ def fraction(v: str) -> float:
     return x
 
 
-# ---------------------------------------------------------------- brief: extract and check
+# ---------------------------------------------------------------- the request: backtranslate and check
 
-def core_limit(source: str, headings: int = 0) -> int:
-    """`headings`: sections that must be kept, each of which needs a point."""
-    return max(4, headings, min(12, round(len(textsim.words(source)) / WORDS_PER_CORE)))
+def request_limit(source: str, headings: int = 0) -> int:
+    """Most words the instruction and facts may have together. `headings`: sections that must be kept."""
+    share = round(len(textsim.words(source)) * REQUEST_SHARE)
+    return max(REQUEST_MIN, min(REQUEST_MAX, share)) + HEADING_WORDS * headings
+
+
+def request_words(brief: dict) -> int:
+    return len(textsim.words(" ".join([brief["instruction"], *brief["facts"]])))
 
 
 def _json_object(text: str) -> dict:
@@ -70,50 +71,42 @@ def _json_object(text: str) -> dict:
 
 def parse_brief(text: str) -> dict:
     brief = _json_object(text)
-    if "units" in brief and "core" not in brief:
-        raise ValueError("this brief is from V1, which listed every point as `units`: extract it again")
-    for key in ("core", "optional", "must_keep", "headings"):
+    if "instruction" not in brief and ("core" in brief or "units" in brief):
+        raise ValueError("this brief is from an older version, which listed the source's points: extract it again")
+    for key in ("facts", "headings"):
         if not isinstance(brief.setdefault(key, []), list):
             raise ValueError(f"`{key}` is not a list")
-    brief["core"] = [c if isinstance(c, dict) else {"claim": str(c)} for c in brief["core"]]
-    for c in brief["core"]:
-        c["claim"], c["limits"] = str(c.get("claim") or ""), [str(x) for x in c.get("limits") or []]
-    for key in ("optional", "must_keep", "headings"):
-        brief[key] = [str(x) for x in brief[key] if x and str(x).strip()]
+        brief[key] = [str(x).strip() for x in brief[key] if x and str(x).strip()]
+    brief["instruction"] = str(brief.get("instruction") or "").strip()
     return brief
 
 
-def _content_notes(brief: dict) -> list[str]:
-    """The notes that say what the piece says: the base model must not be handed these."""
-    out = [str(brief.get("task") or ""), str(brief.get("stance") or "")]
-    for c in brief["core"]:
-        out += [c["claim"], *c["limits"]]
-    return [n for n in out + brief["optional"] if n.strip()]
+def quotations(brief: dict, source: str) -> list[str]:
+    """Direct quotations in the request that are really in the source: repeating these is not echoing it."""
+    found = re.findall(r'"([^"]+)"', textsim.norm("\n".join([brief["instruction"], *brief["facts"]])))
+    return [q for q in found if q.strip() and not textsim.missing_items(source, [q])]
 
 
 def check_brief(brief: dict, source: str, keep_headings: bool = False) -> list[str]:
-    """Problems a script can see: invented items, notes that echo the source, too many fixed points."""
+    """Problems a script can see: a request that is too long, echoes the source or holds a made-up number."""
     problems = []
-    for key in ("must_keep", "headings"):
-        for k in textsim.missing_items(source, brief[key]):
-            problems.append(f"{key} item {k!r} does not occur in the original: copy it exactly, or drop it")
-    core = "\n".join(" ".join([c["claim"], *c["limits"]]) for c in brief["core"])
-    for k in textsim.missing_items(core, brief["must_keep"]):
-        if '"' not in textsim.norm(k):  # a quotation is too long to repeat in a note
-            problems.append(f"must_keep item {k!r} is in no core claim: write it into the claim that rests on it, or "
-                            "drop it if only optional material uses it")
-    form = [str(brief.get(k) or "") for k in ("title", "genre", "audience", "voice", "form")]
-    for note in form + _content_notes(brief):
-        runs = textsim.shared_ngrams(note, source, BRIEF_RUN, brief["must_keep"] + brief["headings"])
+    if not brief["instruction"]:
+        problems.append("`instruction` is empty")
+    limit = request_limit(source, len(brief["headings"]) if keep_headings else 0)
+    if (n := request_words(brief)) > limit:
+        problems.append(f"instruction and facts have {n} words together, and at most {round(limit * ASK_SHARE)} are allowed: leave out "
+                        "what the writer can do without, instead of squeezing it in")
+    for k in textsim.missing_items(source, brief["headings"]):
+        problems.append(f"headings item {k!r} does not occur in the original: copy it exactly, or drop it")
+    numbers = set(re.findall(r"\d+(?:[.,]\d+)*", source))
+    for fact in brief["facts"]:
+        if new := [x for x in re.findall(r"\d+(?:[.,]\d+)*", fact) if x not in numbers]:
+            problems.append(f"fact {fact!r} has a number that is not in the original ({', '.join(new)}): write numbers "
+                            "as the original does")
+    for note in [brief["instruction"], *brief["facts"]]:
+        runs = textsim.shared_ngrams(note, source, BRIEF_RUN, brief["headings"] + quotations(brief, source))
         if runs:
-            problems.append(f"note {note!r} reuses the original's wording ({runs[0]!r}): say it in your own words")
-    if not str(brief.get("task") or "").strip():
-        problems.append("`task` is empty")
-    if not brief["core"] or not all(c["claim"].strip() for c in brief["core"]):
-        problems.append("`core` is empty, or one of its claims is")
-    if len(brief["core"]) > (most := core_limit(source, len(brief["headings"]) if keep_headings else 0)):
-        problems.append(f"`core` has {len(brief['core'])} points, and at most {most} are allowed: merge those that "
-                        "belong together and move the rest to `optional`")
+            problems.append(f"{note!r} reuses the original's wording ({runs[0]!r}): say it in your own words")
     if brief.get("order") not in ("free", "sequence"):
         problems.append('`order` must be "free" or "sequence"')
     return problems
@@ -139,12 +132,12 @@ async def _ask(model: str, system: str, prompt: str) -> tuple[str, float]:
 
 
 async def extract(source: str, instructions: str, model: str, keep_headings: bool = False) -> tuple[dict, dict]:
-    """Brief from source, checked by script, with one retry. Returns (brief, extract record)."""
+    """The request behind the source, checked by script, with one retry. Returns (brief, extract record)."""
     from .cli import log
     prompt = (f"Requester's instructions for the new piece:\n{instructions.strip() or '(none)'}\n\n"
-              f"Core points: at most {core_limit(source)}."
-              + (" The section headings will be kept: give every section at least one core point (more points than "
-                 "that maximum are fine if there are more sections), and list core in the original's order."
+              f"Instruction and facts together: at most {round(request_limit(source) * ASK_SHARE)} words."
+              + (f" The section headings will be kept: list the facts in the original's order, and use up to "
+                 f"{HEADING_WORDS} words more per section so that each one has something to go on."
                  if keep_headings else "") + "\n\n"
               f"THE ORIGINAL:\n<original>\n{source.strip()}\n</original>")
     record = {"model": model, "attempts": 0, "cost_usd": 0.0, "problems": []}
@@ -152,9 +145,9 @@ async def extract(source: str, instructions: str, model: str, keep_headings: boo
     for attempt in range(2):
         ask = prompt if attempt == 0 else (
             prompt + "\n\nYOUR PREVIOUS ANSWER:\n" + reply + "\n\n" +
-            EXTRACT_RETRY.format(problems="\n".join(f"- {p}" for p in problems)))
-        log(f"extract: {model} {'(retry) ' if attempt else ''}taking the source apart…", dim=True)
-        reply, cost = await _ask(model, EXTRACT, ask)
+            BACKTRANSLATE_RETRY.format(problems="\n".join(f"- {p}" for p in problems)))
+        log(f"extract: {model} {'(retry) ' if attempt else ''}working out the request behind the source…", dim=True)
+        reply, cost = await _ask(model, BACKTRANSLATE, ask)
         record["attempts"] += 1
         record["cost_usd"] += cost
         try:
@@ -167,94 +160,73 @@ async def extract(source: str, instructions: str, model: str, keep_headings: boo
         if not problems:
             break
     record["raw_reply"] = reply
-    if brief is None or not brief["core"]:
+    if brief is None or not brief["instruction"]:
         sys.exit("extract: no usable brief after a retry: " + "; ".join(problems))
     if problems:
-        # Invented must-keep items would make submit impossible: drop them. The other problems are kept and
-        # recorded; the prompt guard still keeps the source's sentences away from the base model.
-        for key in ("must_keep", "headings"):
-            bad = set(textsim.missing_items(source, brief[key]))
-            brief[key] = [k for k in brief[key] if k not in bad]
+        # Invented headings would make submit impossible: drop them. The other problems are kept and recorded.
+        bad = set(textsim.missing_items(source, brief["headings"]))
+        brief["headings"] = [k for k in brief["headings"] if k not in bad]
         for p in problems:
             log(f"extract: warning: {p}")
         record["problems"] = problems
     return brief, record
 
 
-# ---------------------------------------------------------------- brief: arrange and render
+# ---------------------------------------------------------------- the request: arrange and render
 
 def arrange(brief: dict, seed: int, keep_headings: bool = False) -> dict:
-    """The brief the writer gets. Points are shuffled, so the list does not carry the source's order, unless
-    the order is part of the content or the source's headings are kept (they become must-keep items)."""
-    rng = random.Random(seed)
-    b = {**brief, "core": list(brief["core"]), "optional": list(brief["optional"]), "seed": seed}
+    """The request the writer gets. The facts are shuffled, so the list does not carry the source's order,
+    unless the order is part of the content or the source's headings are kept (they become must-keep items)."""
+    b = {**brief, "facts": list(brief["facts"]), "seed": seed}
     b["headings"] = list(brief["headings"]) if keep_headings else []
     b["order"] = "sequence" if b["headings"] or brief.get("order") == "sequence" else "free"
-    b["must_keep"] = list(dict.fromkeys(brief["must_keep"] + b["headings"]))
+    b["must_keep"] = list(dict.fromkeys(b["headings"]))
     if b["order"] == "free":
-        rng.shuffle(b["core"])
-    rng.shuffle(b["optional"])
+        random.Random(seed).shuffle(b["facts"])
     return b
 
 
 def render_task(brief: dict, instructions: str = "", length: int | None = None) -> str:
-    """The writing task. Its first line is what runs/README.md shows for the run."""
-    L = [f"Paraphrase task: {brief.get('title') or 'untitled'}", "",
-         str(brief.get("task") or "").strip(), ""]
-    for k, label in (("language", "Language"), ("genre", "Genre"), ("audience", "Reader"), ("voice", "Voice"),
-                     ("stance", "Position"), ("form", "Form")):
-        if brief.get(k):
-            L.append(f"- **{label}:** {brief[k]}")
-    if length:
-        L.append(f"- **Length:** about {length} words")
-    if instructions.strip():
-        L += ["", "The lines above describe the original. Where the requester's instructions ask for something else "
-              "(another format, reader, voice or length), the instructions win.",
-              "", "## Requester's instructions", "", instructions.strip()]
+    """The writing task, in the shape a person's own task for `construction` has. Its first line is what
+    runs/README.md shows for the run."""
+    L = [brief["instruction"] + (f" About {length} words." if length else "")]
+    if brief["facts"]:
+        L += ["", "Facts to use, in this order because it is part of the content:" if brief["order"] == "sequence"
+              else "Facts to use, in any order:", ""] + [f"- {x}" for x in brief["facts"]]
+    L += ["", "Bring in no facts, names, figures or quotations that are not given here."]
     if brief["headings"]:
-        L += ["", "## Headings, in this order", ""] + [f"- {h}" for h in brief["headings"]]
-    L += ["", "## What the piece must say", "",
-          "In this order, because it is part of the content:" if brief["order"] == "sequence" else
-          "In any order, place and wording. The list is shuffled, so its order means nothing.", ""]
-    for c in brief["core"]:
-        L.append(f"- {c['claim']}")
-        L += [f"  - limit: {x}" for x in c["limits"]]
-    if brief["optional"]:
-        L += ["", "## Material you may use", "", "All optional. Use what fits and leave the rest.", ""]
-        L += [f"- {x}" for x in brief["optional"]]
-    if brief["must_keep"]:
-        L += ["", "## Must appear exactly as written", ""] + [f"- `{k}`" for k in brief["must_keep"]]
+        L += ["", "Use these headings, exactly and in this order:", ""] + [f"- {h}" for h in brief["headings"]]
+    if instructions.strip():  # grade.py finds them by this heading
+        L += ["", "Where the instructions below ask for something else, they win.",
+              "", "## Requester's instructions", "", instructions.strip()]
     return "\n".join(L) + "\n"
 
 
 # ---------------------------------------------------------------- the content check at submit
 
-def parse_review(reply: str, text: str, source: str, core: list[dict]) -> list[dict]:
-    """The reported problems that hold up: a missing point must be one of ours, any other problem must quote
-    the text exactly. A note that repeats the source's wording is replaced, since the writer reads it."""
+def parse_review(reply: str, text: str, source: str, request: str) -> list[dict]:
+    """The reported problems that hold up: each must quote exactly, a missing item from the request and any
+    other problem from the text. A note that repeats the source's wording is replaced, since the writer reads it."""
     out = []
     for x in _json_object(reply).get("problems") or []:
         if not isinstance(x, dict) or x.get("type") not in ("missing", "changed", "invented"):
             continue
-        k, quote = x.get("point"), str(x.get("quote") or "").strip()
-        claim = core[k - 1]["claim"] if isinstance(k, int) and 1 <= k <= len(core) else None
-        if (claim is None) if x["type"] == "missing" else (
-                not quote or textsim.norm(quote) not in textsim.norm(text)):
+        quote = str(x.get("quote") or "").strip()
+        if not quote or textsim.norm(quote) not in textsim.norm(request if x["type"] == "missing" else text):
             continue
         note = str(x.get("note") or "").strip()
-        known = [quote, *(c["claim"] for c in core)]
-        if textsim.shared_ngrams(note, source, BRIEF_RUN, known):
+        if textsim.shared_ngrams(note, source, BRIEF_RUN, [quote]):
             note = "does not match the original"
-        out.append({"type": x["type"], "claim": claim, "quote": quote if x["type"] != "missing" else None,
-                    "note": note})
+        out.append({"type": x["type"], "quote": quote, "note": note})
     return out
 
 
 def review_message(problems: list[dict], round_: int, calls_left: int) -> str:
-    L = [f"A reader who has the original compared it with your text (report {round_} of {REVIEW_ROUNDS}):"]
+    L = [f"A fact-checker compared your text with the task and with the author's own material (report {round_} of "
+         f"{REVIEW_ROUNDS}):"]
     for x in problems:
-        L.append(f"- {x['type']}: " + (f"«{x['quote']}»: " if x["quote"] else "")
-                 + (f"[point: {x['claim']}] " if x["claim"] else "") + x["note"])
+        where = "missing, though the task gives it" if x["type"] == "missing" else x["type"]
+        L.append(f"- {where}: «{x['quote']}»: {x['note']}")
     L.append(f"You have {calls_left} sample calls left. Repair by drawing again: go back to the last sound "
              "sentence before the problem and let the base model continue from there. Fix by hand only a name, a "
              "number or a word or two; cut an invention that nothing depends on. Then submit again."
@@ -308,41 +280,14 @@ async def paraphrase(args: argparse.Namespace) -> None:
 
     seed = args.seed if args.seed is not None else random.randrange(10**6)
     brief = arrange(raw, seed, args.keep_headings)
-    keep, core = brief["must_keep"], brief["core"]
+    keep, quoted = brief["must_keep"], quotations(brief, source)
     task = render_task(brief, instructions, length)
     run_dir = cli.new_run_dir(task)
     (run_dir / cli.report.DATA / "brief.json").write_text(
         json.dumps({"brief": brief, "extract": record}, indent=2, ensure_ascii=False), encoding="utf-8")
-    notes, title = _content_notes(brief), str(brief.get("title") or "")
 
-    def check_prompt(p: str) -> str | None:
-        if textsim.shared_ngrams(p, source, PROMPT_RUN, keep):
-            return (f"repeats a run of {PROMPT_RUN}+ words of the original piece. The base model must not be "
-                    "handed the original's sentences; write the frame in fresh words.")
-        for note in notes:
-            if runs := textsim.shared_ngrams(p, note, PROMPT_RUN, [*keep, title]):
-                return (f"repeats a note from the task («{runs[0]}»). The base model would imitate its wording. Hand "
-                        "it a page (title, opening, the text so far) and only bare names or numbers from the notes.")
-        return None
-
-    def check_text(sp: Spliced) -> list[str]:
-        out = []
-        missing = textsim.missing_items(sp.text, keep)
-        out.append("must-keep items missing: " + ", ".join(repr(m) for m in missing) if missing
-                   else "must-keep items: all present")
-        n, run = textsim.longest_shared_run(sp.text, source, keep)
-        if n >= FINAL_WARN:
-            out.append(f"the text shares a run of {n} words with the original («{run}»): reword it"
-                       + (" (submit refuses this)" if n >= FINAL_BLOCK else ""))
-        own = own_words(sp, frozenset({1}))
-        if own["longest_run"]:
-            out.append(f"your longest unbroken stretch of own words: {own['longest_run']} words "
-                       f"(«{own['longest_run_text']}»)")
-        if own["worst_paragraph"]:
-            out.append(f"your largest share of one paragraph: {own['worst_paragraph']:.0%} "
-                       f"(«{own['worst_paragraph_text']}…»)")
-        return out
-
+    # What the check may call missing: not the requester's own wishes, which it judges separately
+    request = "\n".join([brief["instruction"], *brief["facts"]])
     waived: list[str] = []
     reviews: list[dict] = []
 
@@ -352,9 +297,9 @@ async def paraphrase(args: argparse.Namespace) -> None:
             # With a copy floor and no sample calls left, the floor outranks completeness: record, don't block.
             waived[:] = missing
         elif missing:
-            return ("these must-keep items are missing (write them exactly as listed): "
+            return ("these headings are missing (write them exactly as listed): "
                     + ", ".join(repr(m) for m in missing))
-        n, run = textsim.longest_shared_run(text, source, keep)
+        n, run = textsim.longest_shared_run(text, source, keep + quoted)
         if n >= FINAL_BLOCK:
             return (f"the text repeats {n} consecutive words of the original («{run}»). Replace that passage with "
                     "base-model wording or rebuild the sentence.")
@@ -366,14 +311,12 @@ async def paraphrase(args: argparse.Namespace) -> None:
         cli.log(f"  content check {len(reviews) + 1} of {REVIEW_ROUNDS}: {args.extract_model}", dim=True)
         rec = {"problems": [], "cost_usd": 0.0}
         reviews.append(rec)
-        points = "\n".join(f"{i}. {c['claim']}" + "".join(f" [limit: {x}]" for x in c["limits"])
-                           for i, c in enumerate(core, 1))
         try:
             reply, rec["cost_usd"] = await _ask(args.extract_model, REVIEW, (
                 f"Requester's instructions for the new piece:\n{instructions.strip() or '(none)'}\n\n"
-                f"CORE POINTS:\n{points}\n\nTHE ORIGINAL:\n<original>\n{source.strip()}\n</original>\n\n"
+                f"THE REQUEST:\n<request>\n{request}\n</request>\n\nTHE ORIGINAL:\n<original>\n{source.strip()}\n</original>\n\n"
                 f"THE NEW PIECE:\n<new>\n{text.strip()}\n</new>"))
-            rec["problems"] = parse_review(reply, text, source, core)
+            rec["problems"] = parse_review(reply, text, source, request)
         except Exception as e:  # noqa: BLE001 - a failed check must not cost the user the finished text
             rec["error"] = f"check failed: {type(e).__name__}: {e}"
             cli.log(f"  content {rec['error']}")
@@ -396,16 +339,15 @@ async def paraphrase(args: argparse.Namespace) -> None:
     await cli.orchestrate(cli.Job(
         run_dir=run_dir, task=task,
         system_prompt=build_paraphrase_prompt(
-            args.copy, args.budget, args.tags, args.min_copy, FLOOR_EXTRA,
-            prompt_run=PROMPT_RUN, final_block=FINAL_BLOCK, rounds=REVIEW_ROUNDS),
+            args.copy, args.budget, args.tags, args.min_copy, FLOOR_EXTRA),
         model=args.model, effort=args.effort, budget=args.budget, copy=args.copy, tags=args.tags,
         verbose=args.verbose, show=args.show, exclude=frozenset({1}),
         temperature=args.temperature, top_p=args.top_p, min_p=args.min_p,
         meta={"mode": "paraphrase", "brief": True, "source_file": Path(args.source).name,
               "source_words": source_words, "extract_model": record["model"], "review_model": args.extract_model,
-              "shuffle_seed": seed, "core_points": len(core), "optional_points": len(brief["optional"]),
+              "shuffle_seed": seed, "facts": len(brief["facts"]), "request_words": request_words(brief),
               "order": brief["order"], "must_keep": len(keep), "length_target": length},
-        check_prompt=check_prompt, check_text=check_text, block_submit=block_submit, review=review,
+        block_submit=block_submit, review=review,
         on_finish=on_finish, min_copy=args.min_copy,
         extra_budget=FLOOR_EXTRA if args.min_copy is not None else 0, out=out,
     ))
@@ -417,14 +359,13 @@ async def paraphrase(args: argparse.Namespace) -> None:
     else:  # the last allowed report: the writer revised after it, and that revision was not checked again
         cli.log("meaning: the last check found these. The text was revised afterwards but not checked again, so look:")
         for x in last["problems"]:
-            cli.log(f"  - {x['type']}: {x['note']}" + (f" [{x['claim']}]" if x["claim"] else "")
-                    + (f" «{x['quote']}»" if x["quote"] else ""))
+            cli.log(f"  - {x['type']}: {x['note']} «{x['quote']}»")
 
 
 def add_parser(sub) -> None:
     import asyncio
     from . import cli
-    p = sub.add_parser("paraphrase", help="take a text apart into a writing task and construct a new piece from it")
+    p = sub.add_parser("paraphrase", help="work out the request behind a text and construct a new piece from it")
     p.add_argument("source", help="file holding the text to paraphrase")
     p.add_argument("-o", "--out", help="also save the result to this file (never overwrites)")
     p.add_argument("-i", "--instructions", help="requester's instructions (format, voice, language, banned words…)")
@@ -438,10 +379,10 @@ def add_parser(sub) -> None:
                    help="hard floor on the base model's share, e.g. 80 or 0.8: submit refuses anything below it, "
                         f"and up to {FLOOR_EXTRA} extra sample calls are allowed while it is unmet (default: none)")
     cli.add_loop_args(p)
-    p.add_argument("--extract-model", help="reads the source: takes it apart and checks the result "
+    p.add_argument("--extract-model", help="reads the source: works out the request and checks the result "
                                            "(default: Sonnet on claude, the planner's model on codex)")
     p.add_argument("--seed", type=int, help="shuffle seed (default: random, recorded in meta.json)")
     p.add_argument("--brief-only", action="store_true",
-                   help="extract and print the brief as JSON, then stop (no GPU)")
-    p.add_argument("--from-brief", help="use a brief saved with --brief-only instead of extracting again")
+                   help="print the request behind the source as JSON, then stop (no GPU)")
+    p.add_argument("--from-brief", help="use a request saved with --brief-only instead of working it out again")
     p.set_defaults(fn=lambda a: asyncio.run(paraphrase(a)))

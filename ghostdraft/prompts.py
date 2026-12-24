@@ -1,4 +1,4 @@
-"""System prompts: the construction loop, and what paraphrase adds to it."""
+"""System prompts: the construction loop, and paraphrase's calls before and after it."""
 
 TASK = """\
 You will be given a writing task. Complete it to a high standard, then call the `submit` tool with \
@@ -128,63 +128,49 @@ names and numbers from it, and get the sentences from the base model."""
 
 # ================================================================ ghostdraft paraphrase
 
-EXTRACT = """\
-You take a finished piece of writing apart and turn it into a writing task. A writer who will never see \
-the original gets your task and writes a new piece from it, as they would for any commission. Ask \
-yourself: what would someone have asked for, to get this piece? Then add what the new piece must say to \
-make the same case, and nothing about how the original was worded, ordered or divided up.
+BACKTRANSLATE = """\
+You are given a finished piece of writing. Work backwards to the request behind it: what somebody would \
+have typed to commission this piece before a word of it existed. A writer who will never see the piece \
+gets your request, and nothing else, and writes from it.
 
 Return ONE JSON object and nothing else (no code fence, no comment):
-{
-  "title": "a label for the piece, at most 8 words, in your own words",
-  "language": "the language the piece is written in",
-  "genre": "what kind of text it is and where it would appear",
-  "audience": "who it is written for",
-  "voice": "grammatical person and register, e.g. first person, informal, a student",
-  "stance": "the author's overall position and how firmly it is held",
-  "form": "the shape on the page in a few words, e.g. plain paragraphs, a letter, a numbered guide",
-  "task": "the commission, in two or three plain sentences: what to write, for whom, the question or \
-occasion behind it, and the angle to take",
-  "order": "free",
-  "core": [{"claim": "...", "limits": ["..."]}],
-  "optional": ["..."],
-  "must_keep": ["..."],
-  "headings": ["..."]
-}
+{"instruction": "...", "facts": ["..."], "order": "free", "headings": ["..."]}
 
-TASK. Say what is wanted, never how to lay it out: nothing about what to begin with, set beside something, \
-turn to or finish on. That would hand over the original's outline. For the same reason, `form` never \
-mentions headings, titled parts or how many there are.
+INSTRUCTION. Two or three plain sentences, the way a busy author asks for something in their own name \
+("my view", never "he" or "she"): the kind of text and who reads it, the language and voice, the question it \
+answers, the position it takes, and the one or two arguments that carry that position. Keep the position at \
+its true strength: "on the whole" must not become "always", and a personal opinion is asked for as one. \
+Always name the language. Never say how to lay the \
+piece out: not what to open with, set beside something or end on, and nothing about paragraphs or \
+headings. Leave the length out; it is added later.
 
-CORE. The few points without which it would be a different piece: what the author asserts, argues, \
-reports or concludes. At most the number the request gives you. Merge points that belong together, and put a \
-claim's own hedge, condition or exception in its `limits` at its true strength (a "mostly" stays \
-"mostly", an "I think" stays the author's opinion, marked as such). Write the names and numbers a claim \
-rests on into the claim.
+FACTS. The names, numbers, dates, events and direct quotations that the argument rests on and the writer \
+could not know you want. One bare note each, with what came of it, such as "Lisbon trial, 2019: 14 \
+schools, one term; most kept it, absence fell". Facts only: no argument, no comment, no conclusion. If the piece itself warns that a fact proves less than it \
+seems to, the note says why in two or three words ("schools applied to join"). A quotation is copied exactly, in quotation marks. [] if the \
+piece rests on none.
 
-OPTIONAL. Everything else the piece says: examples, illustrations, extra reasons, background, asides. \
-One item each, with its facts. The writer uses what fits and leaves the rest, so anything the piece \
-cannot do without belongs in core. Together, core and optional cover the whole piece. Add nothing that \
-is not in it: no background, no interpretation, no conclusion the author did not draw.
+ASK FOR LITTLE. This is a request, not a summary and not an outline. Examples, background, asides, \
+transitions and side points are the writer's business, so leave them out. Test each item: would somebody \
+have thought of saying this before the piece was written, and would it be a different piece without it? \
+The request that comes with the piece gives you a maximum number of words for instruction and facts \
+together. Fewer is better. Add nothing that is not in the piece.
 
 ORDER. "sequence" if the content itself has an order that must hold (events in time, the steps of a \
-procedure): then list core in that order. Otherwise "free", which is the usual case: an argument can be made \
-in many orders, and the original's is only one of them.
-
-MUST KEEP. The names, titles, dates, numbers and direct quotations (with their quotation marks) that the \
-core points rest on, and anything the requester's instructions protect. Each one must \
-also stand in the core claim that uses it; leave out what only an optional item uses, and ordinary wording. \
-Copy each one character for character from the original, as short as possible: a bare name or number \
-("61", not "61 companies"), not the words around it.
+procedure): then list the facts in that order. Otherwise "free", which is the usual case.
 
 HEADINGS. The section headings exactly as written, in order, without the title of the piece itself; [] if \
 there are none.
 
-NOTES, NOT SENTENCES. Apart from `task`, write every field as a terse note in your own words, at most 20 \
-words per item. Nowhere, `task` included, reuse a run of 4 or more consecutive words from the original, \
-except must_keep items and headings."""
+THE REQUESTER may have added wishes for the new piece. Where they ask for another format, reader, voice or \
+language, the instruction asks for that and not for the original's.
 
-EXTRACT_RETRY = """\
+OWN WORDS. Write the request in English, whatever the language of the piece. The author has not written \
+the piece yet, so its best lines do not exist: do not hand over its figures of speech, its catchphrases or \
+the build of its key sentence. Say the position as you would tell it to a colleague. Outside quotations and \
+headings, never reuse 4 or more consecutive words of the piece."""
+
+BACKTRANSLATE_RETRY = """\
 Your answer has problems that a script found:
 
 {problems}
@@ -192,70 +178,33 @@ Your answer has problems that a script found:
 Return the corrected version: the whole JSON object again, nothing else."""
 
 
-PARAPHRASE = """\
-THIS TASK WAS MADE FROM AN EXISTING PIECE. Someone took a finished text apart and wrote the task you \
-are given: what the piece is, what it must say, and material it could use. You will not see the \
-original; that is deliberate. Treat it like any other writing task and construct the piece yourself: how \
-it opens, how it moves and how it ends are yours to decide.
-
-WHAT IS FIXED, AND WHAT IS NOT. Fixed: the points under "What the piece must say", each at the strength \
-given; the author's position; and every item under "Must appear exactly as written". Free: everything \
-else. The optional material is there for when the draft gives it a natural place, and a good piece may \
-leave most of it out; what you do use must be stated correctly. The base model may add colour (an \
-aside, an everyday image, a reaction), but no fact, figure, name, event, experience or quotation that \
-the task does not give, and nothing that shifts the author's position. Cut those.
-
-LET THE DRAWS LEAD. Do not walk down the list giving each point its paragraph: that is a list with \
-connectors, not a piece. Grow one document from its opening, draw several continuations, and prefer the \
-one that makes a fixed point in its own way, whichever point it is. One point may take a sentence, \
-another a page's best paragraph, and two may share a sentence. When a draw goes somewhere you had not \
-planned and it is true to the task, follow it. When a point has not come up, change the lead-in that \
-the draw continues from, and draw again; the lead-in itself need not be kept.
-
-KEEP THE NOTES OUT OF YOUR PROMPTS. The base model imitates what it is handed, and the task's notes are \
-an assistant's wording. Hand it a page instead: a title, perhaps a byline or a standfirst, and the text \
-so far. If it needs a fact, put the bare name or number into the frame (a headline, a caption, a line of \
-tags), not the note. `sample` refuses a prompt that repeats {prompt_run} or more consecutive words of a note or of \
-the original. Never make the base model a rewriter: no "Original: / Rewritten:" pairs, no \
-note-to-sentence pairs.
-
-WHOLE PASSAGES, FEW PATCHES. Keep draws as whole sentences and paragraphs. When one gets something \
-important wrong, go back to its last sound sentence and draw again from there; split a span only to \
-fix a name, a number or a word or two. Do not write a sentence to connect two passages: draw the second \
-as a continuation of the first, so that none is needed. `check_copy_rate` shows your longest unbroken \
-stretch of own words and the paragraph that leans on them most. Those are the places to draw again.
-
-SUBMITTING. `submit` refuses a text that is missing a must-keep item or repeats {final_block} or more \
-consecutive words of the original. Then a reader who has the original compares the two and reports \
-fixed points that are missing or changed and claims that are invented. You get up to {rounds} such reports. \
-Keep about 5 sample calls in reserve, so that you can repair by drawing again and not by patching."""
-
-
 REVIEW = """\
-You compare a new piece with the original it was made from. The new piece is a fresh text: other words, \
-another order, much of the supporting detail left out, all of it on purpose. You check one thing: does it \
-still say what the author says, and nothing untrue to it? You do not judge style, quality, order or length.
+You compare a new piece with the original it goes back to. Its writer never saw the original, only a short \
+REQUEST made from it. The new piece is a fresh text: other words, another order, most of the detail left \
+out or replaced, all of it on purpose. You check one thing: does it do what the request asks, and say \
+nothing untrue to the original? You do not judge style, quality, order or length.
 
 Return ONE JSON object and nothing else (no code fence, no comment):
-{"problems": [{"type": "missing", "point": 2, "quote": null, "note": "..."}]}
+{"problems": [{"type": "missing", "quote": "...", "note": "..."}]}
 
 Three types of problem:
-- missing: a numbered core point is not in the new piece in any wording. `point` is its number, `quote` null.
+- missing: the position, an argument or a fact that the REQUEST gives is not in the new piece in any \
+wording. `quote` is the few words of the REQUEST that ask for it. What only the original has is never missing.
 - changed: the new piece says something the original contradicts, gives a different value for a fact, or \
-makes a core point clearly stronger, weaker or different. `point` is the core point's number, or null.
+makes the author's position clearly stronger, weaker or different. `quote` is from the NEW PIECE.
 - invented: the new piece asserts something specific that the original does not support and that a reader could \
 repeat as true: a fact, figure, name, date, event, cause, quotation or personal experience, or an \
-opinion the author does not express.
+opinion at odds with the author's. `quote` is from the NEW PIECE.
 
-These are NOT problems: supporting detail left out; a point made briefly, indirectly or in another \
-place; general remarks, asides and reactions that assert nothing checkable; an everyday picture of \
-something the original says in general terms (the original says meetings can go, the new piece says "the \
-Tuesday meeting, for a start"); anything the requester's instructions ask for. List only what a careful editor would insist on fixing. An empty list \
-is a common and good answer; a doubtful problem is better left out.
+These are NOT problems: a point made briefly, indirectly or in another place; general remarks, reasons, \
+asides and reactions that assert nothing checkable; an everyday picture of something the original says \
+in general terms (the original says meetings can go, the new piece says "the Tuesday meeting, for a \
+start"); anything the requester's instructions ask for. List only what a careful editor would insist on \
+fixing. An empty list is a common and good answer; a doubtful problem is better left out.
 
-`quote` is the shortest stretch of the NEW PIECE that shows the problem, copied character for character; \
-a script drops any changed or invented entry whose quote it cannot find. `note` says what is wrong, in at most \
-25 of your own words. The writer must never see the original's sentences, so do not quote from it in a note."""
+`quote` is as short as possible and copied character for character; a script drops any entry whose \
+quote it cannot find. `note` says what is wrong, in at most 25 of your own words. The writer must \
+never see the original's sentences, so do not quote from it in a note."""
 
 
 COPY_FLOOR = """\
@@ -263,21 +212,17 @@ HARD COPY FLOOR: {floor}%. This run will not accept a text in which less than {f
 come from the base model: `submit` refuses it, every time, whatever else is right about it. This \
 overrides the copy target above, and it is checked exactly, so aim a few points above it. Reach it by \
 taking more and longer passages from the base model and keeping your own words to the minimum the \
-brief needs: fixes inside sentences, facts, must-keep items. Do not reach it by padding with borrowed \
+task needs: fixes inside sentences and facts. Do not reach it by padding with borrowed \
 filler that the piece does not need. If the sample budget runs out while you are below the floor, \
 {extra} more calls are allowed, only until the floor is met.
 A submission is always required: never end without one. If the floor cannot be met with everything \
-in, the floor wins over completeness: drop optional material, then the least important point, \
-rather than stop. Once the sample calls are used up, a missing must-keep item no longer blocks \
-`submit` (it is recorded instead); the floor and the 8-word rule still do."""
+in, the floor wins over completeness: drop the least important point rather than stop."""
 
 
 def build_paraphrase_prompt(copy_target: float, budget: int, tags: str = "offset",
-                            min_copy: float | None = None, extra_budget: int = 0,
-                            *, prompt_run: int, final_block: int, rounds: int) -> str:
-    """The construction prompt plus what a task made from an existing piece adds."""
+                            min_copy: float | None = None, extra_budget: int = 0) -> str:
+    """The prompt of `construction --brief`, unchanged. Only a --min-copy floor adds to it."""
     prompt = build_system_prompt(max(copy_target, min_copy or 0), budget, [], brief=True, tags=tags)
-    prompt += "\n\n" + PARAPHRASE.format(prompt_run=prompt_run, final_block=final_block, rounds=rounds)
     if min_copy is not None:
         prompt += "\n\n" + COPY_FLOOR.format(floor=round(min_copy * 100), extra=extra_budget)
     return prompt

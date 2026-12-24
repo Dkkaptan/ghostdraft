@@ -74,16 +74,16 @@ Options worth knowing (`--help` after a mode lists the rest):
 | `--copy 0.75` | all | Target share of the wording from the base model |
 | `--min-copy 80` | paraphrase | Hard minimum for that share. Off unless the user asks for it |
 | `--length 600` | paraphrase | Target length in words. The default is about the source's length |
-| `--keep-headings` | paraphrase | Keep the source's section headings and the order of its points. Use it when the user wants the same structure |
+| `--keep-headings` | paraphrase | Keep the source's section headings and the order of its facts. Use it when the user wants the same structure |
 | `--temperature 1.2` | all | Fix the base model's temperature for every draw. Leave it out unless the user names one: the planner then chooses |
 | `--top-p 1 --min-p 0.02` | all | Let the base model use rarer words. Only if the user asks: it is untested |
 | `--budget 40` | all | Most draws from the base model. The default is 30 |
 | `--model NAME`, `--effort max` | all | The planner and how hard it thinks (`low` to `max`). The default effort is `xhigh` |
-| `--extract-model NAME` | paraphrase | The model that takes the source apart and checks the result |
-| `--seed 7` | paraphrase | Repeat the order of points of an earlier run. Works only with the same `--from-brief` file. The seed is in that run's README |
+| `--extract-model NAME` | paraphrase | The model that works out the request behind the source and checks the result |
+| `--seed 7` | paraphrase | Repeat the order of facts of an earlier run. Works only with the same `--from-brief` file. The seed is in that run's README |
 | `--show` | all | Colour the printed text by which model wrote it. The run's `final.md` always has this |
 | `--brief` | construction | The task is detailed content notes, so its own wording isn't counted |
-| `--brief-only` | paraphrase | Only take the source apart into a brief (JSON), without the GPU. `--from-brief FILE` reuses it |
+| `--brief-only` | paraphrase | Only work out the request behind the source (JSON), without the GPU. `--from-brief FILE` reuses it |
 
 The other commands, each with its own `--help`:
 
@@ -103,7 +103,7 @@ Each run costs GPU time and Claude or ChatGPT plan usage. Do one run per request
 1. Read the output file.
 2. Check it against the task or source: facts, names, numbers, quotations, and whether a claim has
    changed or been added. The base model can slip in details nobody asked for. For a paraphrase, supporting
-   details may be left out on purpose; the core points may not. The command's last lines say what its own check
+   details are left out on purpose; the author's position and main arguments may not be. The command's last lines say what its own check
    against the source found: look at anything listed there.
 3. Don't polish the wording, because that replaces the text the user asked for with yours. Report
    problems with the exact line. Fix a plain factual error and say that you did.

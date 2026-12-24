@@ -7,7 +7,8 @@ import unittest
 
 from ghostdraft import textsim
 from ghostdraft.paraphrase import (
-    arrange, check_brief, core_limit, paraphrase_checks, parse_brief, parse_review, render_task, review_message,
+    REQUEST_MAX, REQUEST_MIN, arrange, check_brief, paraphrase_checks, parse_brief, parse_review, quotations,
+    render_task, request_limit, request_words, review_message,
 )
 
 SOURCE = ("Over the past two decades, a number of cities have started tearing down urban highways rather than "
@@ -23,13 +24,11 @@ REWRITE = ("In the last twenty years, several cities have begun demolishing urba
 
 
 def brief(**over) -> dict:
-    b = {"title": "Tearing out city motorways", "task": "Write a column weighing whether towns gain from this.",
-         "stance": "mostly in favour", "order": "free", "headings": [],
-         "core": [{"claim": "cities demolish motorways, Rochester among them", "limits": []},
-                  {"claim": "author mostly in favour", "limits": ["distrusts the sales pitch"]},
-                  {"claim": "drivers adjust", "limits": ["on average"]}],
-         "optional": ["Seoul did it", "traffic finds other routes"],
-         "must_keep": ["Rochester", "“Traffic adapts”"]}
+    b = {"instruction": "Write an English newspaper column for city readers. My view: tearing out motorways is usually "
+                        "sensible, but campaigners oversell it.",
+         "facts": ["Rochester, New York: part of the Inner Loop buried", "Seoul: raised road gone, early 2000s",
+                   "a slogan: “Traffic adapts”"],
+         "order": "free", "headings": []}
     b.update(over)
     return b
 
@@ -61,61 +60,65 @@ class TextSim(unittest.TestCase):
         self.assertEqual((p["pairs"], p["order"]), (0, None))
 
 
-class Brief(unittest.TestCase):
-    def test_parse_tolerates_a_code_fence_and_plain_claims(self) -> None:
-        b = parse_brief('```json\n{"core": ["a point"]}\n```')
-        self.assertEqual(b["core"], [{"claim": "a point", "limits": []}])
-        self.assertEqual((b["optional"], b["must_keep"], b["headings"]), ([], [], []))
+class Request(unittest.TestCase):
+    def test_parse_tolerates_a_code_fence_and_missing_lists(self) -> None:
+        b = parse_brief('```json\n{"instruction": " Write a note. ", "facts": ["a", ""]}\n```')
+        self.assertEqual((b["instruction"], b["facts"], b["headings"]), ("Write a note.", ["a"], []))
 
-    def test_a_v1_brief_is_refused_with_the_reason(self) -> None:
-        with self.assertRaisesRegex(ValueError, "V1"):
-            parse_brief('{"sections": [], "units": [], "must_keep": []}')
+    def test_older_briefs_are_refused_with_the_reason(self) -> None:
+        for old in ('{"sections": [], "units": [], "must_keep": []}', '{"task": "x", "core": [{"claim": "y"}]}'):
+            with self.assertRaisesRegex(ValueError, "older version"):
+                parse_brief(old)
 
-    def test_clean_brief_passes(self) -> None:
+    def test_clean_request_passes(self) -> None:
         self.assertEqual(check_brief(brief(), SOURCE), [])
 
-    def test_invented_must_keep_and_echoing_notes_are_caught(self) -> None:
-        problems = check_brief(brief(must_keep=["Paris"], task="Say highway removal is mostly a good idea."), SOURCE)
-        self.assertTrue(any("'Paris'" in p for p in problems))
-        self.assertTrue(any("reuses the original's wording" in p for p in problems))
+    def test_a_request_as_long_as_an_outline_is_caught(self) -> None:
+        self.assertTrue(any("at most" in p for p in check_brief(brief(facts=["a bare note"] * 40), SOURCE)))
+        self.assertEqual([request_limit("word " * n) for n in (50, 600, 9000)], [REQUEST_MIN, 180, REQUEST_MAX])
+        self.assertGreater(request_limit(SOURCE, headings=3), request_limit(SOURCE))
 
-    def test_a_must_keep_item_only_optional_material_uses_is_caught(self) -> None:
-        self.assertTrue(any("in no core claim" in p for p in check_brief(brief(must_keep=["Seoul"]), SOURCE)))
+    def test_echoes_and_made_up_items_are_caught(self) -> None:
+        problems = check_brief(brief(instruction="Say highway removal is mostly a good idea, but oversold.",
+                                     facts=["Seoul, 2003"], headings=["The case"]), SOURCE)
+        for want in ("reuses the original's wording", "(2003)", "'The case'"):
+            self.assertTrue(any(want in p for p in problems), want)
 
-    def test_too_many_core_points_are_caught(self) -> None:
-        many = [{"claim": f"point {k}", "limits": []} for k in range(7)]
-        self.assertTrue(any("at most 4" in p for p in check_brief(brief(core=many), SOURCE)))
-        self.assertEqual([core_limit("word " * n) for n in (100, 660, 5000)], [4, 6, 12])
-        self.assertEqual(core_limit("word " * 100, headings=7), 7)  # each kept section needs a point
+    def test_a_real_quotation_is_not_an_echo_and_a_made_up_one_is_not_protected(self) -> None:
+        long = 'the author: "I am wary of how it is usually sold"'
+        self.assertEqual(check_brief(brief(facts=[long]), SOURCE), [])
+        self.assertEqual(quotations(brief(facts=[long, '"never said"']), SOURCE), ["I am wary of how it is usually sold"])
 
-    def test_free_points_are_shuffled_and_a_sequence_is_not(self) -> None:
-        core = [{"claim": f"point {k}", "limits": []} for k in range(4)]
-        orders = {tuple(c["claim"] for c in arrange(brief(core=core), seed=k)["core"]) for k in range(20)}
+    def test_free_facts_are_shuffled_and_a_sequence_is_not(self) -> None:
+        facts = [f"fact {k}" for k in range(4)]
+        orders = {tuple(arrange(brief(facts=facts), seed=k)["facts"]) for k in range(20)}
         self.assertGreater(len(orders), 1)
-        self.assertEqual(arrange(brief(core=core), 7), arrange(brief(core=core), 7))
-        self.assertEqual(arrange(brief(core=core, order="sequence"), 7)["core"], core)
+        self.assertEqual(arrange(brief(facts=facts), 7), arrange(brief(facts=facts), 7))
+        self.assertEqual(arrange(brief(facts=facts, order="sequence"), 7)["facts"], facts)
 
     def test_headings_are_dropped_unless_kept(self) -> None:
         b = brief(headings=["The case", "The catch"])
         self.assertNotIn("The case", render_task(arrange(b, 1)))
         kept = arrange(b, 1, keep_headings=True)
-        self.assertEqual((kept["order"], kept["core"]), ("sequence", b["core"]))
-        self.assertIn("The catch", kept["must_keep"])
-        self.assertIn("## Headings, in this order", render_task(kept))
+        self.assertEqual((kept["order"], kept["facts"], kept["must_keep"]), ("sequence", b["facts"], b["headings"]))
+        self.assertIn("- The case\n- The catch", render_task(kept))
 
-    def test_task_separates_fixed_from_optional(self) -> None:
-        md = render_task(arrange(brief(), 1), "British spelling.", 300)
-        self.assertTrue(md.startswith("Paraphrase task: Tearing out city motorways"))
-        fixed, optional = md.split("## Material you may use")
-        self.assertIn("- drivers adjust\n  - limit: on average", fixed)
-        self.assertIn("Seoul did it", optional)
-        for want in ("Write a column", "British spelling.", "about 300 words", "`Rochester`"):
-            self.assertIn(want, md)
+    def test_the_task_is_the_request_and_little_else(self) -> None:
+        b = arrange(brief(), 1)
+        md = render_task(b, length=300)
+        self.assertTrue(md.startswith("Write an English newspaper column"))
+        self.assertIn("oversell it. About 300 words.\n", md)
+        for fact in b["facts"]:
+            self.assertIn(f"- {fact}\n", md)
+        self.assertNotIn("araphrase", md)  # the planner is not told that there is an original
+        self.assertLess(len(textsim.words(md)), request_words(b) + 30)
 
-    def test_instructions_outrank_the_original_format(self) -> None:
-        self.assertNotIn("instructions win", render_task(arrange(brief(), 1)))
+    def test_the_requesters_instructions_win_and_the_grader_finds_them(self) -> None:
+        from ghostdraft.grade import _task_instructions
+        self.assertNotIn("they win", render_task(arrange(brief(), 1)))
         md = render_task(arrange(brief(), 1), "Make it a YouTube script.")
-        self.assertLess(md.index("instructions win"), md.index("## Requester's instructions"))
+        self.assertLess(md.index("they win"), md.index("## Requester's instructions"))
+        self.assertEqual(_task_instructions(md), "Make it a YouTube script.")
 
     def test_paraphrase_checks(self) -> None:
         c = paraphrase_checks(REWRITE, SOURCE, ["Seoul", "Inner Loop", "“Traffic adapts”"])
@@ -142,13 +145,14 @@ class CopyFloor(unittest.TestCase):
 
 def prompt(*a, **kw) -> str:
     from ghostdraft.prompts import build_paraphrase_prompt
-    return build_paraphrase_prompt(*a, **kw, prompt_run=8, final_block=8, rounds=2)
+    return build_paraphrase_prompt(*a, **kw)
 
 
 class Prompt(unittest.TestCase):
-    def test_it_is_the_construction_prompt_plus_an_addition(self) -> None:
+    def test_it_is_exactly_the_construction_prompt(self) -> None:
         from ghostdraft.prompts import build_system_prompt
-        self.assertTrue(prompt(0.75, 30).startswith(build_system_prompt(0.75, 30, [], brief=True, tags="offset")))
+        for tags in ("offset", "quote"):
+            self.assertEqual(prompt(0.75, 30, tags), build_system_prompt(0.75, 30, [], brief=True, tags=tags))
 
 
 class Review(unittest.TestCase):
@@ -156,17 +160,20 @@ class Review(unittest.TestCase):
 
     def problems(self, *entries: dict) -> list[dict]:
         import json
-        return parse_review(json.dumps({"problems": list(entries)}), self.TEXT, SOURCE, brief()["core"])
+        b = brief()
+        return parse_review(json.dumps({"problems": list(entries)}), self.TEXT, SOURCE,
+                            "\n".join([b["instruction"], *b["facts"]]))
 
     def test_only_problems_that_can_be_located_count(self) -> None:
-        got = self.problems({"type": "missing", "point": 3, "quote": None, "note": "nothing on drivers"},
-                            {"type": "missing", "point": 9, "note": "no such point"},
-                            {"type": "invented", "point": None, "quote": "Paris did it in 1999", "note": "not there"},
+        got = self.problems({"type": "missing", "quote": "campaigners oversell it", "note": "nothing on the sales pitch"},
+                            {"type": "missing", "quote": "sunken section", "note": "only the original has it"},
+                            {"type": "missing", "quote": None, "note": "no quote"},
+                            {"type": "invented", "quote": "Paris did it in 1999", "note": "not there"},
                             {"type": "invented", "quote": "Rome did it", "note": "misquoted"},
-                            {"type": "changed", "point": 2, "quote": '"mostly"', "note": "curly quotes are fine"},
+                            {"type": "changed", "quote": '"mostly"', "note": "curly quotes are fine"},
                             {"type": "style", "quote": "Paris", "note": "not a type"})
         self.assertEqual([x["type"] for x in got], ["missing", "invented", "changed"])
-        self.assertEqual(got[0]["claim"], "drivers adjust")
+        self.assertEqual(got[0]["quote"], "campaigners oversell it")
 
     def test_a_note_never_carries_the_source_to_the_writer(self) -> None:
         got = self.problems({"type": "invented", "quote": "Paris", "note": "it removed an elevated expressway in the early 2000s"})

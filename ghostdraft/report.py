@@ -989,11 +989,14 @@ def render_readme(run: Run) -> str:
              ", ".join(f"gen {g}" for g in sorted(run.input_ids - {1})) or "none"),
             ("thinking text", m.get("thinking_display", "omitted (only token counts were kept)"))]
     if m.get("mode") == "paraphrase":
-        made = (f"{m['core_points']} fixed points, {m.get('optional_points', 0)} optional, "
-                if "core_points" in m else f"{m.get('units', '?')} points, ")  # V1 briefs had one kind of point
-        rows = [("mode", "paraphrase: the orchestrator worked from an extracted brief ([task.md](task.md)) and "
+        if "request_words" in m:
+            made = f"a request of {m['request_words']} words with {m['facts']} facts"
+        else:  # up to V2 the source was taken apart into points
+            made = (f"{m['core_points']} fixed points, {m.get('optional_points', 0)} optional, "
+                    if "core_points" in m else f"{m.get('units', '?')} points, ") + f"{m.get('must_keep', '?')} must-keep items"
+        rows = [("mode", "paraphrase: the orchestrator worked from a task made from the source ([task.md](task.md)) and "
                          "never saw the source ([data/source.md](data/source.md))"),
-                ("paraphrase brief", f"{made}{m.get('must_keep', '?')} must-keep items, extracted by "
+                ("paraphrase brief", f"{made}, made by "
                           f"{m.get('extract_model') or 'a saved brief'}, shuffled with seed {m.get('shuffle_seed')}"),
                 *rows]
     L += [f"| {k} | {esc(str(v)) if '`' not in str(v) and '](' not in str(v) else v} |" for k, v in rows]

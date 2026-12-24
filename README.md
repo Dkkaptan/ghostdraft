@@ -5,7 +5,7 @@ the piece and checks it. A base language model, TildeOpen-30B, supplies most of 
 
 It works in **Claude Code**, **OpenAI Codex** and **Google Antigravity**, and can:
 - **construction**: write a new piece from a task
-- **paraphrase**: take a text apart into a writing task, then construct a new piece from it without the writer
+- **paraphrase**: work out the request behind a text, then construct a new piece from it without the writer
   seeing the original
 
 The format is yours to ask for in plain words: an essay, a memo, a speech, a video script.
@@ -155,9 +155,9 @@ And you can set:
 | Documents it may quote | construction | "use report.md as a source" |
 | Notes as the task | construction | "these are notes, don't count their wording" |
 | The original's structure | paraphrase | "keep my headings and order" |
-| The plan before the writing | paraphrase | "show me the core points first" |
+| The plan before the writing | paraphrase | "show me the request first" |
 | The model that reads and checks the source | paraphrase | "use Opus to read the source" |
-| The same order of points again, from the same saved plan | paraphrase | "reuse that plan with the same seed" |
+| The same order of facts again, from the same saved plan | paraphrase | "reuse that plan with the same seed" |
 | Number and length of samples | raw text | "5 samples of 200 tokens" |
 | Another opinion on a grade | grade | "grade it again" |
 | Colours showing which model wrote what | construction, paraphrase | "colour the text by source" |
@@ -185,12 +185,14 @@ The launcher also works without an agent:
 
 ### How a paraphrase works
 
-1. **Take apart.** One call reads the source and works out the writing task behind it. It sorts the content into a few
-   core points that must survive, optional material, and names and numbers that must stay exact. The source's
-   headings and order are dropped, unless you pass `--keep-headings` or the content is a sequence of events or steps.
-2. **Construct.** The planner writes from that task in the same loop, with the same settings, as `construction`.
-3. **Check.** At submission, one call compares the text with the source. It reports core points that are missing or
-   changed and claims that were invented, and the planner repairs them.
+1. **Work backwards.** One call reads the source and works out the request that could have led to it: a few sentences
+   on what to write and which position to take, plus the few facts it rests on. Examples, asides, headings and order are
+   dropped, unless you pass `--keep-headings` or the content is a sequence of events or steps.
+2. **Construct.** The planner gets that request and runs `construction` on it, with the same prompt and settings.
+3. **Check.** At submission, one call compares the text with the source. It reports anything the request asked for that
+   is missing, and claims that are changed or invented, and the planner repairs them.
+
+Details that aren't in the request are lost on purpose. If one has to survive, say so: "keep the Seoul example".
 
 To see or edit the result of step 1 first, use `--brief-only`, then `--from-brief`. Neither the first step nor the check
 uses the GPU.

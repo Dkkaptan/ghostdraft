@@ -14,7 +14,7 @@ the old build stops when they don't match. Don't update it.
 | Part | Where |
 |---|---|
 | Command line, base-model client, the construction loop | `ghostdraft/cli.py` |
-| Paraphrase: taking the source apart, the check at `submit` | `ghostdraft/paraphrase.py` |
+| Paraphrase: the request behind the source, the check at `submit` | `ghostdraft/paraphrase.py` |
 | Every prompt except the grader's | `ghostdraft/prompts.py` |
 | Borrowed spans, the copy rate, where the planner's own words sit | `ghostdraft/splice.py` |
 | Comparing a text with its source | `ghostdraft/textsim.py` |
@@ -42,8 +42,9 @@ the old build stops when they don't match. Don't update it.
 6. **The paraphrase source stays in memory** until the run ends. In the run folder, the planner could read it.
 7. **No modes per format.** A script, a speech or a letter is asked for in the task or in `-i`. A built-in format
    guide would compete with the user's own.
-8. **Paraphrase uses the construction loop.** It takes `COPY`, `BUDGET`, `EFFORT` and `TAGS` from `cli.py`, and its
-   prompt is the construction prompt plus an addition. Tune the loop in one place.
+8. **Paraphrase is a construction run.** It takes `COPY`, `BUDGET`, `EFFORT` and `TAGS` from `cli.py`, and its prompt is
+   the one of `construction --brief`, byte for byte (a test checks this; only `--min-copy` adds to it). Improve a
+   paraphrase in the step that writes the request, or improve the loop for both modes.
 
 9. **The gateway counts pieces, not draws.** Each run sends a random id in `X-Ghostdraft-Run`. The first call takes a credit,
    and 40 calls are covered (`CALLS_PER_CREDIT`: the default budget of 30 plus the extension of 10). Raise it if either grows.
@@ -61,11 +62,22 @@ suggested this:
 - **The base model was handed the notes**, which an assistant model wrote, and it imitates what it is handed.
 - **It ran on other settings** than construction: effort, budget, tags and draw length.
 
-Now one call works backwards from the source to the task behind it, and the construction loop does the rest. Fidelity
-moved from the brief to a check at `submit`:
+V2 moved paraphrase onto the construction loop, but its first step still took the source apart: core points with limits,
+optional material, must-keep items. In the first real run (one run, one short text) the result kept the source's order
+(0.89) and reached 66% base-model wording. Measured afterwards on that 239-word source, the task had 355 words, so it was an
+outline of the whole piece, and the prompt added about 545 words of rules that construction doesn't have.
 
-- **Only core points are fixed**, 4 to 12 depending on length. Everything else is optional material.
-- **`sample` refuses a prompt that repeats 8+ words of a note**, as it already did for the source.
+Now the first step is instruction backtranslation: what would somebody have typed to get this piece? The construction
+loop gets the answer and nothing else. No GPU run has tested it yet.
+
+- **The request is capped** at 30% of the source's words, between 90 and 300. The model is told 75% of the cap, because it
+  overshoots any number. The same source now gives a request of about 75 words, and a task of about 100.
+- **It must not hand over the author's best lines.** Early versions passed on "mostly worth pursuing, but not a free
+  lunch", which is the source's key sentence.
+- **A fact keeps its outcome and its caveat** ("most kept it", "firms volunteered"). Without them the writer has to
+  guess or invent.
+- **The planner isn't told that there is a source.** It hears of the check only when something needs repair.
+- **The trade-off:** a detail outside the request is lost, and the check doesn't report it.
 - **The check is limited to two reports**, because the judge is noisy. On a text with four planted errors it found all
   four, twice, and it passed a clean one. It first flagged harmless images as inventions, which made the planner replace
   base-model wording with its own, so the prompt now allows them.
@@ -153,8 +165,8 @@ prose and copy rate mean nothing, because the replayed samples don't continue th
 
 ## Open work
 
-1. **Compare the new paraphrase with V1** on the same sources, on `grade` and on how the text reads. So far it has only
-   run with replayed samples, which say nothing about prose.
+1. **Run the backtranslated paraphrase on the GPU** and compare it with V1 and V2 on the same sources, on `grade` and on
+   how the text reads. So far it has only run with replayed samples, which say nothing about prose.
 2. **Repair the joins.** Add a pass that reads only the sentences on either side of each join (`joins_of` finds them)
    and fixes references and transitions.
 3. **Compare offset and quote tags.** Run the same tasks both ways. Move construction to quote tags only if they save
