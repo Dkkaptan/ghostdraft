@@ -1,0 +1,6 @@
+#!/bin/sh
+# The owner's commands for a shared server: people, credits and use. See server/gateway/README.md.
+set -e
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+exec uv run --quiet --script "$here/server/gateway/manage.py" "$@"

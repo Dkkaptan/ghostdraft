@@ -4,15 +4,14 @@
 # ///
 """Everything the owner does: put the gateway online, and manage people and credits.
 
-    M="uv run --script server/gateway/manage.py"
-    $M deploy                                  put it online, or update it
-    $M add "Ayşe" 20 --note "paid 500 cash"    prints the message to send her
-    $M credits "Ayşe" 10 --note "paid cash"    give more, or take away with a negative number
-    $M people                                  credits, pieces, GPU time and last use of everybody
-    $M activity --days 7                       pieces and payments of the last days
-    $M block "Ayşe"  /  $M unblock "Ayşe"
-    $M message "Ayşe"                          her setup message again
-    $M backup                                  save a copy of the ledger on this computer
+    scripts/admin deploy                                  put it online, or update it
+    scripts/admin add "Ayşe" 20 --note "paid 500 cash"    prints the message to send her
+    scripts/admin credits "Ayşe" 10 --note "paid cash"    give more, or take away with a negative number
+    scripts/admin people                                  credits, pieces, GPU time and last use of everybody
+    scripts/admin activity --days 7                       pieces and payments of the last days
+    scripts/admin block "Ayşe"  /  scripts/admin unblock "Ayşe"
+    scripts/admin message "Ayşe"                          her setup message again
+    scripts/admin backup                                  save a copy of the ledger on this computer
 
 Settings are kept in ~/.ghostdraft/gateway.env. Keep a copy of that file: without its CODE_SECRET, everybody needs a new code.
 """

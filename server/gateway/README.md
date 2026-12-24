@@ -17,8 +17,7 @@ It costs next to nothing: the program sleeps when unused and needs no GPU of its
 Put the GPU server online first (`server/deploy.py`), and set a monthly spending limit in Modal. Then, from the skill's folder:
 
 ```bash
-M="uv run --script server/gateway/manage.py"     # in zsh, run `setopt sh_word_split` first, or type it out
-$M deploy
+scripts/admin deploy
 ```
 
 Keep a copy of `~/.ghostdraft/gateway.env`. Without its `CODE_SECRET`, everybody needs a new code.
@@ -31,13 +30,13 @@ You can also ask Claude Code or Codex for these in plain words, in this folder.
 
 | You want | Command |
 |---|---|
-| Add somebody, and get the message to send them | `$M add "Ayşe" 20 --note "paid 500 cash"` |
-| Give credits, or take them away | `$M credits "Ayşe" 10 --note "paid cash"` |
-| See everybody | `$M people` |
-| See pieces and payments | `$M activity --days 7` |
-| Shut somebody out, or let them back in | `$M block "Ayşe"`, `$M unblock "Ayşe"` |
-| See a setup message again | `$M message "Ayşe"` |
-| Save a copy of the ledger | `$M backup` |
+| Add somebody, and get the message to send them (with [the setup guide](../../docs/SETUP.md)) | `scripts/admin add "Ayşe" 20 --note "paid 500 cash"` |
+| Give credits, or take them away | `scripts/admin credits "Ayşe" 10 --note "paid cash"` |
+| See everybody | `scripts/admin people` |
+| See pieces and payments | `scripts/admin activity --days 7` |
+| Shut somebody out, or let them back in | `scripts/admin block "Ayşe"`, `scripts/admin unblock "Ayşe"` |
+| See a setup message again | `scripts/admin message "Ayşe"` |
+| Save a copy of the ledger | `scripts/admin backup` |
 
 - **A credit** covers a piece of up to 40 calls. It is given back by itself only if the base model never answered. If a piece
   failed for another reason, give it back with `credits`.

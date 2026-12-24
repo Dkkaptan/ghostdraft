@@ -38,7 +38,7 @@ curl -fsSL https://raw.githubusercontent.com/Dkkaptan/ghostdraft/main/install.sh
 Then tell me how to use it.
 ```
 
-Restart the app afterwards. The same command without `-s -- ADDRESS CODE` updates the skill later.
+Restart the app afterwards. [docs/SETUP.md](docs/SETUP.md) goes through it step by step. The same command without `-s -- ADDRESS CODE` updates the skill later.
 
 `ghostdraft credits` shows what is left. A credit covers a piece of up to 40 calls to the base model, which is more than the
 default settings use. It is taken at the first call, and given back if the base model never answers.
@@ -244,6 +244,8 @@ git -C ~/.agents/skills/ghostdraft pull
 |---|---|
 | `SKILL.md` | The instructions your agent follows |
 | `scripts/ghostdraft` | The launcher |
+| `scripts/admin` | The owner's commands for a shared server |
+| `docs/SETUP.md` | The setup guide for people with a code |
 | `install.sh` | Installs or updates the skill, and connects it with a personal code |
 | `ghostdraft/` | The engine. This repo is its source, so changes are made here |
 | `docs/ENGINEERING.md` | Design notes, base-model behaviour, quality measurement and open work |
