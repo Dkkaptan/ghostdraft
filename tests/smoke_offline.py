@@ -51,6 +51,11 @@ def main() -> None:
     texts = itertools.cycle([p.read_text(encoding="utf-8") for p in pool])
 
     class ReplayLM:
+        key = ""
+
+        def __init__(self, run: str | None = None) -> None:
+            pass
+
         async def warm(self) -> float:
             return 0.0
 

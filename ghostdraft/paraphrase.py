@@ -30,7 +30,7 @@ import random
 import sys
 from pathlib import Path
 
-from . import codex, textsim
+from . import account, codex, textsim
 from .prompts import EXTRACT, EXTRACT_RETRY, REVIEW, build_paraphrase_prompt
 from .splice import Spliced, own_words
 
@@ -283,6 +283,8 @@ async def paraphrase(args: argparse.Namespace) -> None:
     args.model = cli.resolve_model(args.model, args.backend)
     args.extract_model = args.extract_model or (args.model if codex.handles(args.model) else DEFAULT_EXTRACT_MODEL)
     cli.subscription_login(args.model)
+    if not args.brief_only:  # that needs no GPU
+        account.require_credit()
 
     if args.from_brief:
         try:

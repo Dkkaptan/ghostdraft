@@ -92,6 +92,8 @@ The other commands, each with its own `--help`:
 | A paraphrase scored | `grade RUN`, with `--redo` to judge it again, or `grade --all`. No GPU |
 | Raw base-model text | `base "opening words" -n 5 -t 1.1 -m 200`: samples, temperature, tokens |
 | The GPU awake before a run | `warm` |
+| The credits left on a personal code | `credits` |
+| To enter a new address and personal code | `connect ADDRESS CODE` |
 | Past runs compared, or their reports rebuilt | `runs --last 5`, `report` |
 
 Each run costs GPU time and Claude or ChatGPT plan usage. Do one run per request, and ask before starting several.
@@ -114,7 +116,9 @@ Report what happened and stop. Don't retry in a loop, because each attempt costs
 
 | Message | What to do |
 |---|---|
-| `GHOSTDRAFT_BASE_URL / ... missing` | The endpoint isn't configured. Point the user to "Set up" in this skill's README.md |
+| `GHOSTDRAFT_BASE_URL / ... missing` | The endpoint isn't configured. Point the user to the two install sections in this skill's README.md |
+| `No credits left`, or `base model HTTP 402` | The user asks whoever gave them their code for more credits |
+| `access code is not valid` or `switched off` | The same person has to send a new code. Then run `connect ADDRESS CODE` |
 | `base model HTTP 401` | The key in `~/.ghostdraft/.env` is out of date. The user has to update it |
 | Connection error, or still nothing after 20 minutes | A sandbox is blocking the network, the GPU server is down, or its credit has run out. Rule out the sandbox, then have the user check their GPU host's dashboard |
 | `Operation not permitted` or `Read-only file system` | A sandbox is blocking the run. Ask to run it outside the sandbox |

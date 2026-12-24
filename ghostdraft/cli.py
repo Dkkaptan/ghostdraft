@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -21,7 +22,7 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
-from . import codex, optional, report
+from . import account, codex, optional, report
 from .prompts import build_system_prompt
 from .splice import Spliced, broken_words, locate_spans, own_words, render_ansi, sample_path, splice
 
@@ -45,14 +46,15 @@ def log(msg: str, dim: bool = False) -> None:
 # ---------------------------------------------------------------- base model client
 
 class BaseLM:
-    def __init__(self) -> None:
+    def __init__(self, run: str | None = None) -> None:
+        """`run` names the piece, so that a gateway counts all its draws as one."""
         self.url = os.environ.get("GHOSTDRAFT_BASE_URL", "").rstrip("/")
         self.key = os.environ.get("GHOSTDRAFT_API_KEY", "")
         if not self.url or not self.key:
             sys.exit(f"GHOSTDRAFT_BASE_URL / GHOSTDRAFT_API_KEY missing from {ENV_FILE}. See the setup steps in the README.")
         self.http = httpx.AsyncClient(
             base_url=self.url,
-            headers={"Authorization": f"Bearer {self.key}"},
+            headers={"Authorization": f"Bearer {self.key}", **({"X-Ghostdraft-Run": run} if run else {})},
             timeout=httpx.Timeout(1200, connect=60),  # first call may wait for a cold GPU
             follow_redirects=True,  # Modal answers 303 while a container is still booting
         )
@@ -185,6 +187,7 @@ async def construction(args: argparse.Namespace) -> None:
         sys.exit("Give a task as an argument or with -f FILE.")
     args.model = resolve_model(args.model, args.backend)
     subscription_login(args.model)
+    account.require_credit()
     run_dir = new_run_dir(task)
     context_files: list[tuple[int, str]] = []
     for i, p in enumerate(args.context or [], start=2):
@@ -211,7 +214,7 @@ async def orchestrate(job: Job) -> None:
     prompt_ids = {1} | {gid for gid, _ in context_files}
     exclude = job.exclude
 
-    lm = BaseLM()
+    lm = BaseLM(uuid.uuid4().hex)
     lm.top_p, lm.min_p = job.top_p, job.min_p
     st = {"next": 2 + len(context_files), "calls": 0, "drawn": 0, "final": None, "draft": None,
           "locate_calls": 0, "located_spans": 0, "check_calls": 0, "refused_prompts": 0,
@@ -514,6 +517,11 @@ async def orchestrate(job: Job) -> None:
     log(f"\n{sp.copy_rate:.0%} copied ({sp.tokens} tokens) · {st['calls']} sample calls · "
         f"{st['locate_calls']} locate calls · {getattr(result, 'num_turns', '?')} turns · "
         f"{round(time.time() - t0)}s\nreport: {run_dir / 'README.md'}")
+    if account.is_code(lm.key):
+        try:
+            log(account.balance(account.fetch(lm.url, lm.key)))
+        except account.AccountError:
+            pass  # the piece is done: a failed look-up must not make it look like an error
     if job.show:
         log("legend: plain = base model · \x1b[36mcyan\x1b[0m = your task/docs · \x1b[33myellow\x1b[0m = Claude's own words")
 
@@ -626,6 +634,7 @@ def main() -> None:
         if mod := optional(name):
             mod.add_parser(sub)
     sub.add_parser("warm", help="wake the GPU").set_defaults(fn=warm)
+    account.add_parser(sub)
 
     b = sub.add_parser("base", help="raw base-model continuation")
     b.add_argument("prompt")

@@ -21,7 +21,10 @@ the old build stops when they don't match. Don't update it.
 | Running the planner on Codex | `ghostdraft/codex.py` |
 | Run reports | `ghostdraft/report.py` |
 | Grading | `ghostdraft/grade.py`, `ghostdraft/grade_prompts.py` |
+| Personal codes on the user's side: `connect`, `credits`, the check before a run | `ghostdraft/account.py` |
 | The GPU server and its tokenizer | `server/` |
+| Personal codes on the server's side: who may draw, credits, the owner's commands | `server/gateway/` |
+| The installer | `install.sh` |
 
 ## Rules that must hold
 
@@ -37,11 +40,16 @@ the old build stops when they don't match. Don't update it.
 5. **Code never trims the text.** If a run misses a hard limit, it is reported as failed. Deleting sentences by
    script leaves connectors pointing at nothing.
 6. **The paraphrase source stays in memory** until the run ends. In the run folder, the planner could read it.
-
 7. **No modes per format.** A script, a speech or a letter is asked for in the task or in `-i`. A built-in format
    guide would compete with the user's own.
 8. **Paraphrase uses the construction loop.** It takes `COPY`, `BUDGET`, `EFFORT` and `TAGS` from `cli.py`, and its
    prompt is the construction prompt plus an addition. Tune the loop in one place.
+
+9. **The gateway counts pieces, not draws.** Each run sends a random id in `X-Ghostdraft-Run`. The first call takes a credit,
+   and 40 calls are covered (`CALLS_PER_CREDIT`: the default budget of 30 plus the extension of 10). Raise it if either grows.
+   A changed client can reuse an id, but it gains nothing: the 40 calls are the limit.
+10. **The gateway runs in one container**, because the ledger is one SQLite file. The counting has no `await` inside, so two
+    requests cannot spend the same credit.
 
 ## Why paraphrase was rebuilt after V1
 

@@ -12,7 +12,7 @@ The format is yours to ask for in plain words: an essay, a memo, a speech, a vid
 
 ## What you need
 
-- macOS or Linux, with [uv](https://docs.astral.sh/uv/)
+- macOS or Linux. [uv](https://docs.astral.sh/uv/) runs the skill's Python, and the installer adds it if it is missing
 - **One of two logins for the planner:**
   - **Codex, with ChatGPT.** Install the [Codex command line](https://developers.openai.com/codex/cli) and run
     `codex login`. A run started from inside Codex uses this. An `OPENAI_API_KEY` is ignored.
@@ -21,10 +21,31 @@ The format is yours to ask for in plain words: an essay, a memo, a speech, a vid
     `ANTHROPIC_API_KEY` is ignored.
 
   `--backend codex` or `--backend claude` overrides the choice.
-- **Your own TildeOpen-30B endpoint.** This repo has a script that deploys one on [Modal](https://modal.com), or you
-  can bring your own (see [The endpoint](#the-endpoint)). You pay for the GPU time.
+- **A base model to draw from**, one of these:
+  - **An address and a personal code** from somebody who runs a Ghostdraft server. One credit is one piece.
+  - **Your own TildeOpen-30B endpoint.** This repo has a script that deploys one on [Modal](https://modal.com), or
+    you can bring your own (see [The endpoint](#the-endpoint)). You pay for the GPU time.
 
-## Install
+## Install with a code
+
+Paste this into Claude Code or Codex, with the address and code you were given:
+
+```
+Please install the Ghostdraft skill for me. The installer is
+https://raw.githubusercontent.com/Dkkaptan/ghostdraft/main/install.sh (read it first if you like).
+Run it with my address and code:
+curl -fsSL https://raw.githubusercontent.com/Dkkaptan/ghostdraft/main/install.sh | sh -s -- ADDRESS CODE
+Then tell me how to use it.
+```
+
+Restart the app afterwards. The same command without `-s -- ADDRESS CODE` updates the skill later.
+
+`ghostdraft credits` shows what is left. A credit covers a piece of up to 40 calls to the base model, which is more than the
+default settings use. It is taken at the first call, and given back if the base model never answers.
+
+To give other people access to your own server, see [server/gateway](server/gateway/README.md).
+
+## Install with your own server
 
 **1. Clone the skill.** Codex and Antigravity both read `~/.agents/skills`, so one copy serves both:
 
@@ -115,6 +136,7 @@ Say it in plain words. Your agent turns it into the right settings.
 | **Grade**: a paraphrase scored 0 to 100 on meaning and fluency | "grade my last paraphrase" |
 | **Raw base-model text**, without a planner | "continue this opening with the base model" |
 | **Wake the GPU** before a run | "warm up ghostdraft" |
+| **Credits** left on a personal code | "how many ghostdraft credits do I have?" |
 | **Past runs**: compare them or rebuild their reports | "compare my last five runs" |
 
 And you can set:
@@ -222,9 +244,11 @@ git -C ~/.agents/skills/ghostdraft pull
 |---|---|
 | `SKILL.md` | The instructions your agent follows |
 | `scripts/ghostdraft` | The launcher |
+| `install.sh` | Installs or updates the skill, and connects it with a personal code |
 | `ghostdraft/` | The engine. This repo is its source, so changes are made here |
 | `docs/ENGINEERING.md` | Design notes, base-model behaviour, quality measurement and open work |
 | `server/` | The Modal deployment of the base model, and the corrected tokenizer |
+| `server/gateway/` | Personal codes and credits, for sharing your server with other people |
 | `tests/` | Tests, with no GPU or model calls |
 | `~/.ghostdraft/` | Outside this repo: your endpoint and key, the saved runs, the Python environment |
 
