@@ -51,7 +51,8 @@ class BaseLM:
         self.url = os.environ.get("GHOSTDRAFT_BASE_URL", "").rstrip("/")
         self.key = os.environ.get("GHOSTDRAFT_API_KEY", "")
         if not self.url or not self.key:
-            sys.exit(f"GHOSTDRAFT_BASE_URL / GHOSTDRAFT_API_KEY missing from {ENV_FILE}. See the setup steps in the README.")
+            sys.exit(f"GHOSTDRAFT_BASE_URL / GHOSTDRAFT_API_KEY missing from {ENV_FILE}. With the address and code you were "
+                     "given, run: ghostdraft connect ADDRESS CODE")
         self.http = httpx.AsyncClient(
             base_url=self.url,
             headers={"Authorization": f"Bearer {self.key}", **({"X-Ghostdraft-Run": run} if run else {})},

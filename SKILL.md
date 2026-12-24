@@ -26,6 +26,10 @@ G="/absolute/path/to/this/skill/scripts/ghostdraft"   # the folder you read this
 **If you are Codex**, add `--backend codex` after `construction` or `paraphrase`, so the planner runs on the user's
 ChatGPT login. Use `--backend claude` only if the user asks for Claude.
 
+**Never set up a server.** Don't run anything in `server/`, and don't have the user open a Modal account or rent a GPU,
+unless they say themselves that they want to host their own. Normally they have an address and a personal code (`gd_...`) from
+somebody whose server is already running. If a run cannot reach it, that is for the server's owner to fix.
+
 ## 1. Choose the mode
 
 | The user wants | Command |
@@ -116,11 +120,11 @@ Report what happened and stop. Don't retry in a loop, because each attempt costs
 
 | Message | What to do |
 |---|---|
-| `GHOSTDRAFT_BASE_URL / ... missing` | The endpoint isn't configured. Point the user to the two install sections in this skill's README.md |
+| `GHOSTDRAFT_BASE_URL / ... missing` | No code is saved on this computer. Ask the user for the address and code they were given, then run `connect ADDRESS CODE`. If they have none, they ask whoever told them about Ghostdraft |
 | `No credits left`, or `base model HTTP 402` | The user asks whoever gave them their code for more credits |
 | `access code is not valid` or `switched off` | The same person has to send a new code. Then run `connect ADDRESS CODE` |
 | `base model HTTP 401` | The key in `~/.ghostdraft/.env` is out of date. The user has to update it |
-| Connection error, or still nothing after 20 minutes | A sandbox is blocking the network, the GPU server is down, or its credit has run out. Rule out the sandbox, then have the user check their GPU host's dashboard |
+| Connection error, or still nothing after 20 minutes | A sandbox is blocking the network, the GPU server is down, or its credit has run out. Rule out the sandbox. Then the user tells the person who gave them their code. Only somebody who runs their own server checks its dashboard |
 | `Operation not permitted` or `Read-only file system` | A sandbox is blocking the run. Ask to run it outside the sandbox |
 | Claude login or usage-limit error | The user runs `claude` and `/login`, or waits for the limit to reset |
 | `Codex failed` or `Codex command line not found` | The user installs the Codex command line and runs `codex login`, or waits for the plan limit to reset |

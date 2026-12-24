@@ -59,7 +59,7 @@ Open Claude Code or Codex on your Mac and paste this:
   Please install the Ghostdraft skill for me. The installer is {INSTALLER} (read it first if you like).
   Run it with my address and code:
   curl -fsSL {INSTALLER} | sh -s -- {address} {code}
-  Then tell me how to use it.
+  The server is already running, so don't set one up. Then tell me how to use it.
 
 Afterwards restart the app, and ask for example: "Use ghostdraft to paraphrase essay.md, about 600 words."
 The code is yours alone, so please don't share it. One credit is one piece."""

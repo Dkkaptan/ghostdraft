@@ -21,12 +21,10 @@ The format is yours to ask for in plain words: an essay, a memo, a speech, a vid
     `ANTHROPIC_API_KEY` is ignored.
 
   `--backend codex` or `--backend claude` overrides the choice.
-- **A base model to draw from**, one of these:
-  - **An address and a personal code** from somebody who runs a Ghostdraft server. One credit is one piece.
-  - **Your own TildeOpen-30B endpoint.** This repo has a script that deploys one on [Modal](https://modal.com), or
-    you can bring your own (see [The endpoint](#the-endpoint)). You pay for the GPU time.
+- **An address and a personal code** from somebody who runs a Ghostdraft server. One credit is one piece. You don't need a
+  GPU, a Modal account or a server of your own.
 
-## Install with a code
+## Install
 
 Paste this into Claude Code or Codex, with the address and code you were given:
 
@@ -35,7 +33,7 @@ Please install the Ghostdraft skill for me. The installer is
 https://raw.githubusercontent.com/Dkkaptan/ghostdraft/main/install.sh (read it first if you like).
 Run it with my address and code:
 curl -fsSL https://raw.githubusercontent.com/Dkkaptan/ghostdraft/main/install.sh | sh -s -- ADDRESS CODE
-Then tell me how to use it.
+The server is already running, so don't set one up. Then tell me how to use it.
 ```
 
 Restart the app afterwards. [docs/SETUP.md](docs/SETUP.md) goes through it step by step. The same command without `-s -- ADDRESS CODE` updates the skill later.
@@ -43,62 +41,7 @@ Restart the app afterwards. [docs/SETUP.md](docs/SETUP.md) goes through it step 
 `ghostdraft credits` shows what is left. A credit covers a piece of up to 40 calls to the base model, which is more than the
 default settings use. It is taken at the first call, and given back if the base model never answers.
 
-To give other people access to your own server, see [server/gateway](server/gateway/README.md).
-
-## Install with your own server
-
-**1. Clone the skill.** Codex and Antigravity both read `~/.agents/skills`, so one copy serves both:
-
-```bash
-mkdir -p ~/.agents/skills
-git clone https://github.com/Dkkaptan/ghostdraft.git ~/.agents/skills/ghostdraft
-```
-
-**2. For Claude Code, link that copy** into its own skills folder:
-
-```bash
-mkdir -p ~/.claude/skills
-ln -s ~/.agents/skills/ghostdraft ~/.claude/skills/ghostdraft
-```
-
-If you only use Claude Code, you can clone straight into `~/.claude/skills/ghostdraft` instead and adjust the
-paths below.
-
-**3. Set up the endpoint.** To deploy it on your own Modal account:
-
-```bash
-uvx modal setup
-uv run --script ~/.agents/skills/ghostdraft/server/deploy.py
-```
-
-This downloads about 62 GB of weights into your Modal storage, installs the corrected tokenizer, deploys the server
-and saves its address and key to `~/.ghostdraft/.env`. It runs on one A100 80 GB GPU, which sleeps after 5 idle
-minutes, so you pay for the GPU only while it is awake.
-
-If you already have an endpoint, save its address and key yourself:
-
-```bash
-mkdir -p ~/.ghostdraft
-cat > ~/.ghostdraft/.env <<'EOT'
-GHOSTDRAFT_BASE_URL=https://your-endpoint
-GHOSTDRAFT_API_KEY=your-key
-EOT
-chmod 600 ~/.ghostdraft/.env
-```
-
-Give the address without `/v1` at the end.
-
-**4. Check it.** The first call downloads the Python packages. `warm` waits for the GPU, and `base` draws a sample,
-which should read as fluent text:
-
-```bash
-G=~/.agents/skills/ghostdraft/scripts/ghostdraft
-"$G" --help
-"$G" warm
-"$G" base "The harbour was quiet that morning"
-```
-
-If the skill doesn't show up in your agent, restart it.
+No code, and you want to pay for a GPU server yourself? See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md).
 
 ## Use
 
@@ -213,27 +156,6 @@ one model call on your plan and doesn't use the GPU. `RUN` is a folder name in `
 "$G" grade RUN
 ```
 
-## The endpoint
-
-`server/deploy.py` covers all of this. To run your own server instead, you need an OpenAI-style completions API,
-for example [vLLM](https://docs.vllm.ai), with:
-
-- `POST /v1/completions` and `GET /v1/models`, with the key sent as a bearer token
-- [TildeAI/TildeOpen-30b](https://huggingface.co/TildeAI/TildeOpen-30b), served under the model name `base`
-- a context of 8,192 tokens. In bfloat16 the weights take about 62 GB, so plan for an 80 GB GPU
-
-**Use the corrected tokenizer.** vLLM loads the fast tokenizer, and the one that transformers converts from the stock
-model files puts a stray space token between words, so the model reads and writes garbage. Download the model to a
-local folder, unpack `server/tokenizer/tokenizer.json.gz` into it, and copy `server/tokenizer/tokenizer_config.json`
-over the stock one. Then:
-
-```bash
-vllm serve /path/to/tildeopen-30b --served-model-name base --api-key your-key \
-  --dtype bfloat16 --max-model-len 8192 --generation-config vllm
-```
-
-If the sample in step 4 of the install is gibberish, the stock tokenizer is the likely cause.
-
 ## Update
 
 ```bash
@@ -248,6 +170,7 @@ git -C ~/.agents/skills/ghostdraft pull
 | `scripts/ghostdraft` | The launcher |
 | `scripts/admin` | The owner's commands for a shared server |
 | `docs/SETUP.md` | The setup guide for people with a code |
+| `docs/SELF_HOSTING.md` | For people who run a server of their own |
 | `install.sh` | Installs or updates the skill, and connects it with a personal code |
 | `ghostdraft/` | The engine. This repo is its source, so changes are made here |
 | `docs/ENGINEERING.md` | Design notes, base-model behaviour, quality measurement and open work |

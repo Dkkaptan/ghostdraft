@@ -25,6 +25,7 @@ the old build stops when they don't match. Don't update it.
 | The GPU server and its tokenizer | `server/` |
 | Personal codes on the server's side: who may draw, credits, the owner's commands | `server/gateway/` |
 | The installer | `install.sh` |
+| Instructions for people who host their own server, kept out of the README so that customers' agents don't follow them | `docs/SELF_HOSTING.md` |
 
 ## Rules that must hold
 
