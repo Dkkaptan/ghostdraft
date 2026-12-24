@@ -14,6 +14,7 @@
     scripts/admin backup                                  save a copy of the ledger on this computer
 
 Settings are kept in ~/.ghostdraft/gateway.env. Keep a copy of that file: without its CODE_SECRET, everybody needs a new code.
+Every command about people also rewrites customers.md in the skill's folder: everybody with their code. Git ignores it.
 """
 
 import argparse
@@ -34,6 +35,7 @@ from server.gateway.access import OWNER, make_code  # noqa: E402
 
 HOME = Path(os.environ.get("GHOSTDRAFT_HOME") or Path.home() / ".ghostdraft").expanduser()
 SETTINGS = HOME / "gateway.env"
+CUSTOMERS = HERE.parents[1] / "customers.md"  # holds codes: private, and in .gitignore
 INSTALLER = "https://raw.githubusercontent.com/Dkkaptan/ghostdraft/main/install.sh"
 
 
@@ -120,19 +122,38 @@ def when(at: float | None) -> str:
     return time.strftime("%d %b %H:%M", time.localtime(at)) if at else "never"
 
 
+def save_customers() -> list[dict]:
+    """Write everybody and their codes to this computer. The server's ledger stays the truth."""
+    rows = call("people")
+    mine = read(SETTINGS)
+    lines = ["# Ghostdraft customers", "",
+             f"Private: a code is as good as a key. Written by `scripts/admin` on {time.strftime('%d %b %Y %H:%M')}, so edits "
+             "here are lost and change nothing on the server.", "",
+             f"Address: {mine['ADDRESS']}", "", "| Name | Credits left | Used | Status | Code |", "|---|---|---|---|---|"]
+    lines += [f"| {r['name']} | {r['credits']} | {r['spent']} | {'blocked' if r['blocked'] else 'active'} | "
+              f"`{make_code(mine['CODE_SECRET'], r['name'])}` |" for r in rows]
+    CUSTOMERS.touch(mode=0o600)
+    CUSTOMERS.chmod(0o600)
+    CUSTOMERS.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return rows
+
+
 def add(a: argparse.Namespace) -> None:
     p = call("add", {"name": a.name, "credits": a.credits, "note": a.note})
     print(f"Added {p['name']} with {p['credits']} credits. Send them this:\n\n{message(read(SETTINGS)['ADDRESS'], p['code'])}")
+    save_customers()
 
 
 def credits(a: argparse.Namespace) -> None:
     p = call("credits", {"name": a.name, "amount": a.amount, "note": a.note})
     print(f"{p['name']} now has {p['credits']} credits.")
+    save_customers()
 
 
 def block(a: argparse.Namespace) -> None:
     p = call("block", {"name": a.name, "blocked": a.command == "block"})
     print(f"{p['name']} is {'blocked' if p['blocked'] else 'active'}.")
+    save_customers()
 
 
 def again(a: argparse.Namespace) -> None:
@@ -140,7 +161,7 @@ def again(a: argparse.Namespace) -> None:
 
 
 def people(_a: argparse.Namespace) -> None:
-    rows = call("people")
+    rows = save_customers()
     for r in rows:
         print(f"{r['name']}{' (BLOCKED)' if r['blocked'] else ''}: {r['credits']} credits left, {r['spent']} used on {r['pieces']} "
               f"pieces, {r['calls']} calls, {r['seconds'] / 60:.0f} min of waiting on the GPU, last used {when(r['last'])}")

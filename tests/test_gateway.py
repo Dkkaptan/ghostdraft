@@ -195,6 +195,7 @@ class Commands(unittest.TestCase):
     def owner(self, *argv: str) -> str:
         out = io.StringIO()
         with mock.patch.object(manage, "SETTINGS", self.dir / "gateway.env"), mock.patch.object(manage, "HOME", self.dir), \
+                mock.patch.object(manage, "CUSTOMERS", self.dir / "customers.md"), \
                 mock.patch.object(sys, "argv", ["manage.py", *argv]), contextlib.redirect_stdout(out):
             manage.save({"CODE_SECRET": SECRET, "ADDRESS": self.url})
             manage.main()
@@ -233,6 +234,9 @@ class Commands(unittest.TestCase):
         self.assertIn("-1 (mistake)", log)
         self.owner("block", "Ayşe")
         self.assertIn("switched off", self.skill("credits").stderr)
+        customers = self.dir / "customers.md"
+        self.assertIn(f"| ayse | 0 | 1 | blocked | `{code}` |", customers.read_text(encoding="utf-8"))
+        self.assertEqual(customers.stat().st_mode & 0o777, 0o600)
         self.owner("unblock", "Ayşe")
         self.assertIn("credits left: 0", self.skill("credits").stdout)
         self.assertEqual(Ledger(str(self.dir / "ledger.db")).person("ayse")["credits"], 0)  # on disk, so a restart keeps it

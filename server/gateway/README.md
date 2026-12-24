@@ -38,6 +38,8 @@ You can also ask Claude Code or Codex for these in plain words, in this folder.
 | See a setup message again | `scripts/admin message "Ayşe"` |
 | Save a copy of the ledger | `scripts/admin backup` |
 
+- **Everybody with their codes** is in `customers.md` in the skill's folder, on your computer only. Every command about people
+  rewrites it (`scripts/admin people` refreshes it), and git ignores it. Don't share it: a code is as good as a key.
 - **A credit** covers a piece of up to 40 calls. It is given back by itself only if the base model never answered. If a piece
   failed for another reason, give it back with `credits`.
 - **A leaked code:** block the name, and add the person under a new one, such as "Ayşe 2".
