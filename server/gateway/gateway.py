@@ -27,6 +27,7 @@ from .ledger import CALLS_PER_CREDIT, Ledger
 LIMITS = {"n": (int, 1, 8), "max_tokens": (int, 1, 700), "temperature": (float, 0.1, 2.0), "top_p": (float, 0.0, 1.0),
           "min_p": (float, 0.0, 1.0)}
 MAX_PROMPT = 60_000  # characters; the model's own limit is 8,192 tokens
+UNREADABLE = "The base model's answer could not be read. Try again in a few minutes."
 
 
 class Refused(Exception):
@@ -99,14 +100,25 @@ class Gateway:
         t = time.monotonic()
         try:
             answer = await self.ask_gpu("POST", "/v1/completions", json=body)
-            texts = [{"text": c["text"]} for c in answer["choices"]]
-        except BaseException:  # also when the person's computer hangs up
+            try:
+                texts = [{"text": c["text"], "finish_reason": c.get("finish_reason")} for c in answer["choices"]]
+            except (KeyError, TypeError):
+                raise Refused(502, UNREADABLE) from None
+        except BaseException:  # also a cancelled request; a computer that merely hangs up does not cancel it
             self.ledger.failed(name, piece)
-            await self.save()
+            await self.keep()
             raise
         self.ledger.worked(name, piece, time.monotonic() - t)
-        await self.save()
+        await self.keep()
         return {"choices": texts}
+
+    async def keep(self) -> None:
+        """Save the ledger after a draw. A failure must not replace the draw's own answer: the change stays in the
+        file, and the next save takes it along."""
+        try:
+            await self.save()
+        except Exception as e:  # noqa: BLE001
+            print(f"Ledger not saved: {type(e).__name__}", flush=True)
 
     async def ask_gpu(self, method: str, path: str, **kw) -> dict:
         try:
@@ -119,7 +131,11 @@ class Gateway:
             if r.status_code == 400:  # most likely a prompt over the model's limit
                 raise Refused(400, "The base model refused the request. The prompt may be too long.")
             raise Refused(502, "The base model answered with an error. Try again in a few minutes.")
-        return r.json()
+        try:
+            return r.json()
+        except ValueError:
+            print("GPU server: not JSON", flush=True)
+            raise Refused(502, UNREADABLE) from None
 
     # -- for the owner
 

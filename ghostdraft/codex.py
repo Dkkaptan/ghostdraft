@@ -15,9 +15,11 @@ import secrets
 import shutil
 import tempfile
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
+
+from .splice import sample_path
 
 DEFAULT_MODEL = "gpt-6-astra"
 SERVER = "ghostdraft"
@@ -32,10 +34,6 @@ OFF = ("shell_tool", "unified_exec", "shell_snapshot", "multi_agent", "apps", "p
        "browser_use", "browser_use_external", "in_app_browser", "computer_use", "image_generation",
        "view_image", "sleep_tool", "skill_search", "skill_mcp_dependency_install", "code_mode_host",
        "tool_suggest", "workspace_dependencies")
-
-READ_NOTE = """\
-TOOLS IN THIS RUN. There is no `Read`, `Grep` or `Glob`. To see saved samples or documents again, call \
-`read` with their ids. Use only the tools you are given here."""
 
 
 def handles(model: str) -> bool:
@@ -144,9 +142,10 @@ async def _exec(args: list[str], prompt: str, cwd: Path, env: dict, on_event) ->
 
     drain = asyncio.create_task(read_errors())
     try:
-        proc.stdin.write(prompt.encode())
-        await proc.stdin.drain()
-        proc.stdin.close()
+        with suppress(BrokenPipeError, ConnectionResetError):  # it exited early: its own message is below
+            proc.stdin.write(prompt.encode())
+            await proc.stdin.drain()
+            proc.stdin.close()
         async for line in proc.stdout:
             try:
                 event = json.loads(line)
@@ -173,7 +172,7 @@ def _schema(input_schema: dict) -> dict:
             "required": list(input_schema)}
 
 
-def read_tool(samples: Path, sample_path):
+def read_tool(samples: Path):
     """`read`: the saved samples and documents, by id, and nothing else."""
     async def handler(a: dict) -> dict:
         parts = []
@@ -185,7 +184,7 @@ def read_tool(samples: Path, sample_path):
 
     schema = {"type": "object", "required": ["gens"], "properties": {
         "gens": {"type": "array", "items": {"type": "integer"}, "description": "Ids, the N of gen_N."}}}
-    return _Tool("read", "Show saved samples or documents again, by id.", schema, handler)
+    return _Tool("read", "Show saved samples or supplied documents, by id.", schema, handler)
 
 
 @dataclass
@@ -237,7 +236,9 @@ async def serve(tools: list, on_call):
         await app(scope, receive, send)
 
     server = uvicorn.Server(uvicorn.Config(guarded, host="127.0.0.1", port=0, log_level="critical",
+                                           timeout_graceful_shutdown=1,  # a draw in progress may take minutes
                                            lifespan="on"))
+    server.capture_signals = nullcontext  # or it swallows the signal that should stop the run
     task = asyncio.create_task(server.serve())
     try:
         while not server.started:

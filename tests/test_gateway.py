@@ -43,7 +43,7 @@ class Gpu:
         self.seen.append((scope["path"], dict(scope["headers"])[b"authorization"], json.loads(body or b"null")))
         status = 503 if self.down else 200
         n = (json.loads(body or b"null") or {}).get("n", 0)
-        out = {"choices": [{"text": f"draw {i}", "secret": "internal"} for i in range(n)]}
+        out = {"choices": [{"text": f"draw {i}", "finish_reason": "stop", "secret": "internal"} for i in range(n)]}
         await send({"type": "http.response.start", "status": status, "headers": [(b"content-type", b"application/json")]})
         await send({"type": "http.response.body", "body": json.dumps(out).encode()})
 
@@ -89,7 +89,7 @@ class Door(unittest.IsolatedAsyncioTestCase):
         g = make(self.gpu, ayse=2)
         async with self.client(g, "ayse") as c:
             for _ in range(CALLS_PER_CREDIT):
-                self.assertEqual((await self.draw(c)).json(), {"choices": [{"text": "draw 0"}, {"text": "draw 1"}]})
+                self.assertEqual((await self.draw(c)).json(), {"choices": [{"text": f"draw {i}", "finish_reason": "stop"} for i in range(2)]})
             self.assertEqual((await c.get("/v1/me")).json()["credits"], 1)
             await self.draw(c)  # beyond what one credit covers
             self.assertEqual((await c.get("/v1/me")).json()["credits"], 0)
@@ -115,6 +115,30 @@ class Door(unittest.IsolatedAsyncioTestCase):
             self.gpu.down = True
             await self.draw(c)  # the piece has a good draw, so its credit stays spent
             self.assertEqual((await c.get("/v1/me")).json()["credits"], 0)
+
+    async def test_an_unreadable_answer_is_the_servers_fault_and_costs_nothing(self) -> None:
+        g = make(self.gpu, ayse=1)
+        for answer in ("<html>starting</html>", "{}", "[]", '{"choices": [{}]}', '{"choices": null}'):
+            g.gpu = httpx.AsyncClient(base_url="http://gpu", transport=httpx.MockTransport(
+                lambda _r, answer=answer: httpx.Response(200, text=answer)))
+            async with self.client(g, "ayse") as c:
+                self.assertEqual((await self.draw(c)).status_code, 502, answer)
+            self.assertEqual(g.ledger.person("ayse")["credits"], 1, answer)
+
+    async def test_a_ledger_that_cannot_be_saved_does_not_change_the_answer(self) -> None:
+        async def save() -> None:
+            raise OSError("the volume is away")
+        g = make(self.gpu, ayse=1)
+        g.save = save
+        async with self.client(g, "ayse") as c:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual((await self.draw(c)).json()["choices"][0]["text"], "draw 0")
+                self.assertEqual(g.ledger.person("ayse")["credits"], 0)  # delivered, so charged
+                self.gpu.down = True
+                self.assertEqual((await self.draw(c, RUN2)).status_code, 402)
+                g.ledger.change("ayse", 1, "more")
+                self.assertEqual((await self.draw(c, RUN2)).status_code, 502)
+        self.assertEqual(g.ledger.person("ayse")["credits"], 1)  # the failed draw was given back
 
     async def test_draws_without_a_piece_count_as_one_for_a_while(self) -> None:
         g = make(self.gpu, ayse=3)
@@ -180,6 +204,19 @@ def online(gateway: Gateway):
     finally:
         server.should_exit = True
         thread.join()
+
+
+class HangUp(unittest.TestCase):
+    def test_a_computer_that_hangs_up_is_still_charged(self) -> None:
+        gpu = Gpu()
+        gpu.delay = 0.5
+        g = make(gpu, ayse=1)
+        with online(g) as url:
+            headers = {"Authorization": f"Bearer {make_code(SECRET, 'ayse')}", "X-Ghostdraft-Run": RUN}
+            with self.assertRaises(httpx.ReadTimeout):
+                httpx.post(f"{url}/v1/completions", json={"prompt": "p"}, headers=headers, timeout=0.1)
+            time.sleep(0.8)
+        self.assertEqual((len(gpu.seen), g.ledger.person("ayse")["credits"]), (1, 0))
 
 
 class Commands(unittest.TestCase):

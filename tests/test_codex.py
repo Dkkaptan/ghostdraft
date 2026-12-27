@@ -13,19 +13,19 @@ from unittest import mock
 
 import httpx
 
-from ghostdraft import cli, codex
+from ghostdraft import codex, common
 from ghostdraft.splice import sample_path
 
 
 class Choice(unittest.TestCase):
     def resolve(self, env: dict, model=None, backend=None) -> str:
         with mock.patch.dict(os.environ, env, clear=True):
-            return cli.resolve_model(model, backend)
+            return common.resolve_model(model, backend)
 
     def test_default_follows_the_agent_that_started_the_run(self) -> None:
-        self.assertEqual(self.resolve({}), cli.DEFAULT_MODEL)
+        self.assertEqual(self.resolve({}), common.DEFAULT_MODEL)
         self.assertEqual(self.resolve({"CODEX_THREAD_ID": "t"}), codex.DEFAULT_MODEL)
-        self.assertEqual(self.resolve({"CODEX_THREAD_ID": "t"}, backend="claude"), cli.DEFAULT_MODEL)
+        self.assertEqual(self.resolve({"CODEX_THREAD_ID": "t"}, backend="claude"), common.DEFAULT_MODEL)
         self.assertEqual(self.resolve({"GHOSTDRAFT_BACKEND": "codex"}), codex.DEFAULT_MODEL)
 
     def test_a_named_model_decides(self) -> None:
@@ -64,7 +64,7 @@ class ToolServer(unittest.TestCase):
             return {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
 
         async def go():
-            tools = [codex.read_tool(samples, sample_path)]
+            tools = [codex.read_tool(samples)]
             async with codex.serve(tools, lambda *a: seen.append(a)) as (url, token):
                 head = {"Accept": "application/json, text/event-stream", "Authorization": f"Bearer {token}"}
                 async with httpx.AsyncClient(trust_env=False) as http:

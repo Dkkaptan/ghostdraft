@@ -1,7 +1,7 @@
 # Ghostdraft
 
-An agent skill for drafting prose with two models. A planner (Claude Opus, or GPT-6-Astra through Codex) plans
-the piece and checks it. A base language model, TildeOpen-30B, supplies most of the wording, which is spliced in word for word.
+An agent skill for drafting prose with two models. A planner (Claude Opus, or GPT-6-Astra through Codex) steers the piece
+and assembles it. A base language model, TildeOpen-30B, supplies most of the wording, which is taken over word for word.
 
 It works in **Claude Code**, **OpenAI Codex** and **Google Antigravity**, and can:
 - **construction**: write a new piece from a task
@@ -38,8 +38,8 @@ The server is already running, so don't set one up. Then tell me how to use it.
 
 Restart the app afterwards. [docs/SETUP.md](docs/SETUP.md) goes through it step by step. The same command without `-s -- ADDRESS CODE` updates the skill later.
 
-`ghostdraft credits` shows what is left. A credit covers a piece of up to 40 calls to the base model, which is more than the
-default settings use. It is taken at the first call, and given back if the base model never answers.
+Ask your agent how many credits are left. A credit covers a piece of up to 40 calls to the base model, which is where a run
+stops by itself. It is taken at the first call, and given back if the base model never answers.
 
 No code, and you want to pay for a GPU server yourself? See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md).
 
@@ -65,49 +65,24 @@ In Codex:
 $ghostdraft paraphrase notes/essay.md
 ```
 
-The finished text is saved in the folder you called it from. A run takes about 5 to 10 minutes, plus the time your
+The finished text is saved in the folder you called it from. A run takes about 5 to 10 minutes, plus the time the
 GPU needs to start.
 
 ### What you can ask for
 
 Say it in plain words. Your agent turns it into the right settings.
 
-| You want | For example |
-|---|---|
-| **Construction**: a new piece from a task or notes | "write a memo to the board on warehouse automation" |
-| **Paraphrase**: a text with the same content and a fresh structure | "paraphrase essay.md" |
-| **Grade**: a paraphrase scored 0 to 100 on meaning and fluency | "grade my last paraphrase" |
-| **Raw base-model text**, without a planner | "continue this opening with the base model" |
-| **Wake the GPU** before a run | "warm up ghostdraft" |
-| **Credits** left on a personal code | "how many ghostdraft credits do I have?" |
-| **Past runs**: compare them or rebuild their reports | "compare my last five runs" |
+- "write a memo to the board on warehouse automation, about 300 words, from these facts: …"
+- "paraphrase essay.md as a YouTube script, first person, and keep the Seoul example"
+- "use report.md as a source", for a document it may quote or shorten
+- "show me the request first", to see and edit what a paraphrase will be written from
+- "use Codex", "maximum effort", "temperature 1.2", "colour the text by source"
+- "how many ghostdraft credits do I have?", "compare my last five runs"
 
-And you can set:
+Give it your facts and wishes, and little else. Every extra rule leaves the base model less room, and more of the text
+is then the planner's own. `--help` lists every setting.
 
-| Setting | Works in | For example |
-|---|---|---|
-| Format: essay, memo, speech, video script | construction, paraphrase | "as a YouTube script" |
-| Length | construction, paraphrase | "about 600 words" |
-| Language, voice, reader, spelling, banned words | construction, paraphrase | "British spelling, first person, for investors" |
-| Target share of base-model wording | construction, paraphrase | "aim for 80% base model" |
-| Minimum share of base-model wording | paraphrase | "at least 75% base model, no exceptions" |
-| Temperature | construction, paraphrase, raw text | "temperature 1.2" |
-| Top p and min p | construction, paraphrase, raw text | "top p 1, min p 0.02" |
-| Number of draws from the base model | construction, paraphrase | "allow up to 40 draws" |
-| Planner and its effort | construction, paraphrase | "use Codex", "maximum effort" |
-| Documents it may quote | construction | "use report.md as a source" |
-| Notes as the task | construction | "these are notes, don't count their wording" |
-| The original's structure | paraphrase | "keep my headings and order" |
-| The plan before the writing | paraphrase | "show me the request first" |
-| The model that reads and checks the source | paraphrase | "use Opus to read the source" |
-| The same order of facts again, from the same saved plan | paraphrase | "reuse that plan with the same seed" |
-| Number and length of samples | raw text | "5 samples of 200 tokens" |
-| Another opinion on a grade | grade | "grade it again" |
-| Colours showing which model wrote what | construction, paraphrase | "colour the text by source" |
-| Where the text is saved | construction, paraphrase | "save it as memo.md" |
-
-Every run also saves a report that shows which words came from which model. A paraphrase is checked against its source for
-missing, changed and invented points.
+Each run also saves a report that shows which words came from which model.
 
 ### Sandboxes
 
@@ -120,6 +95,7 @@ ghostdraft command. If you have turned on a sandbox in Claude Code or Antigravit
 The launcher also works without an agent:
 
 ```bash
+G=~/.agents/skills/ghostdraft/scripts/ghostdraft
 "$G" construction "A 300-word note to the board on warehouse automation" -o note.md
 "$G" paraphrase essay.md -o rewrite.md
 ```
@@ -130,14 +106,15 @@ The launcher also works without an agent:
 
 1. **Work backwards.** One call reads the source and works out the request that could have led to it: a few sentences
    on what to write and which position to take, plus the few facts it rests on. Examples, asides, headings and order are
-   dropped, unless you pass `--keep-headings` or the content is a sequence of events or steps.
+   dropped. `--keep-headings` keeps headings and order, and a sequence of events or steps always stays in order.
 2. **Construct.** The planner gets that request and runs `construction` on it, with the same prompt and settings.
-3. **Check.** At submission, one call compares the text with the source. It reports anything the request asked for that
-   is missing, and claims that are changed or invented, and the planner repairs them.
+3. **Compare.** When the text is final, one call compares it with the source and tells you what is changed, added or left out.
+   Nothing is rewritten because of it.
 
-Details that aren't in the request are lost on purpose. If one has to survive, say so: "keep the Seoul example".
+Details that aren't in the request are lost on purpose. If one has to survive, say so: "keep the Seoul example". If they all have
+to, ask for a construction from your list of facts.
 
-To see or edit the result of step 1 first, use `--brief-only`, then `--from-brief`. Neither the first step nor the check
+To see or edit the result of step 1 first, use `--brief-only`, then `--from-brief`. Neither the first step nor the comparison
 uses the GPU.
 
 ### Sampling
@@ -147,20 +124,9 @@ uses the GPU.
 The default for `--top-p` is 0.95.
 `--top-p 1 --min-p 0.02` allows rarer words but still drops the very unlikely ones. It has not been compared yet.
 
-### Grade a paraphrase
-
-`grade` compares a finished paraphrase with its source and scores it from 0 to 100 on meaning and fluency. It makes
-one model call on your plan and doesn't use the GPU. `RUN` is a folder name in `~/.ghostdraft/runs`:
-
-```bash
-"$G" grade RUN
-```
-
 ## Update
 
-```bash
-git -C ~/.agents/skills/ghostdraft pull
-```
+Run the install line again, without `-s -- ADDRESS CODE`. If you cloned the repo, use `git pull`.
 
 ## Files
 
@@ -176,7 +142,7 @@ git -C ~/.agents/skills/ghostdraft pull
 | `docs/ENGINEERING.md` | Design notes, base-model behaviour, quality measurement and open work |
 | `server/` | The Modal deployment of the base model, and the corrected tokenizer |
 | `server/gateway/` | Personal codes and credits, for sharing your server with other people |
-| `tests/` | Tests, with no GPU or model calls |
+| `tests/` | Tests, with no GPU or model calls. Only `smoke_offline.py` uses your plan |
 | `~/.ghostdraft/` | Outside this repo: your endpoint and key, the saved runs, the Python environment |
 
 Run the tests from this folder:

@@ -1,14 +1,21 @@
-"""ghostdraft paraphrase: text checks, the brief, the task made from it, the content check. No GPU or network.
+"""ghostdraft paraphrase: text checks, the brief, the task made from it, the comparison after the run. No GPU or network.
 
     uv run python -m unittest discover tests
 """
 
+import argparse
+import asyncio
+import json
+import tempfile
+import unicodedata
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from ghostdraft import textsim
+from ghostdraft import common, loop, paraphrase as P, report, textsim
 from ghostdraft.paraphrase import (
-    REQUEST_MAX, REQUEST_MIN, arrange, check_brief, paraphrase_checks, parse_brief, parse_review, quotations,
-    render_task, request_limit, request_words, review_message,
+    REQUEST_MAX, REQUEST_MIN, arrange, check_brief, extract, paraphrase_checks, parse_brief, quotations, render_task,
+    request_limit, request_words,
 )
 
 SOURCE = ("Over the past two decades, a number of cities have started tearing down urban highways rather than "
@@ -113,12 +120,11 @@ class Request(unittest.TestCase):
         self.assertNotIn("araphrase", md)  # the planner is not told that there is an original
         self.assertLess(len(textsim.words(md)), request_words(b) + 30)
 
-    def test_the_requesters_instructions_win_and_the_grader_finds_them(self) -> None:
-        from ghostdraft.grade import _task_instructions
+    def test_the_requesters_instructions_win(self) -> None:
         self.assertNotIn("they win", render_task(arrange(brief(), 1)))
         md = render_task(arrange(brief(), 1), "Make it a YouTube script.")
         self.assertLess(md.index("they win"), md.index("## Requester's instructions"))
-        self.assertEqual(_task_instructions(md), "Make it a YouTube script.")
+        self.assertTrue(md.rstrip().endswith("Make it a YouTube script."))
 
     def test_paraphrase_checks(self) -> None:
         c = paraphrase_checks(REWRITE, SOURCE, ["Seoul", "Inner Loop", "“Traffic adapts”"])
@@ -126,63 +132,113 @@ class Request(unittest.TestCase):
         self.assertGreaterEqual(c["plan"]["one_to_one"], 0.8)
 
 
-class CopyFloor(unittest.TestCase):
-    def test_min_copy_accepts_shares_and_percentages(self) -> None:
-        import argparse
-        from ghostdraft.paraphrase import fraction
-        self.assertEqual([fraction("0.8"), fraction("80"), fraction("80%"), fraction("65")], [0.8, 0.8, 0.8, 0.65])
-        for bad in ("0", "100", "1", "-5"):
-            with self.assertRaises(argparse.ArgumentTypeError):
-                fraction(bad)
+class Turkish(unittest.TestCase):
+    def test_capital_i_and_decomposed_letters(self) -> None:
+        self.assertEqual(textsim.words("İstanbul'da İklim"), ["istanbul'da", "iklim"])
+        s = "Şehir merkezindeki yolların kaldırılması iyi bir fikirdir."
+        self.assertEqual(textsim.words(unicodedata.normalize("NFD", s)), textsim.words(s))
 
-    def test_floor_appears_in_the_prompt_only_when_set(self) -> None:
-        plain, floored = prompt(0.75, 20), prompt(0.75, 20, min_copy=0.85, extra_budget=10)
-        self.assertNotIn("HARD COPY FLOOR", plain)
-        self.assertIn("HARD COPY FLOOR: 85%", floored)
-        self.assertIn("About 85% of the submission", floored)  # the target is raised to the floor
-        self.assertIn("About 75% of the submission", prompt(0.75, 20, min_copy=0.6))
+    def test_numbers_may_change_their_separators(self) -> None:
+        source = "Belediye 12.500 ağaç dikti, bütçenin %3,5'ini harcadı."
+        self.assertEqual(check_brief(brief(facts=["12,500 trees", "3.5% of the budget"]), source), [])
+        self.assertTrue(check_brief(brief(facts=["13,500 trees"]), source))
 
+    def test_a_closing_curly_quote_ends_a_sentence(self) -> None:
+        self.assertEqual(len(textsim.sentences("He said “we will wait for it.” Then they all went home again.")), 2)
 
-def prompt(*a, **kw) -> str:
-    from ghostdraft.prompts import build_paraphrase_prompt
-    return build_paraphrase_prompt(*a, **kw)
+    def test_a_protected_word_is_not_masked_inside_others(self) -> None:
+        self.assertEqual(textsim.longest_shared_run("nobody knew what we know", "nobody knew what we know", ["no"])[0], 5)
 
 
-class Prompt(unittest.TestCase):
-    def test_it_is_exactly_the_construction_prompt(self) -> None:
+def submitted(draft: str) -> str:
+    """events.jsonl of a run whose planner submitted `draft`."""
+    return "\n".join(json.dumps(e) for e in (
+        {"t": 0, "type": "prompt", "text": "task"},
+        {"t": 1, "type": "tool_use", "id": "a", "name": "mcp__ghostdraft__submit", "input": {"draft": draft}},
+        {"t": 2, "type": "tool_result", "id": "a", "content": "Submitted (0.0% copied)."}))
+
+
+class Run(unittest.TestCase):
+    """The whole command, with the loop and the model calls replaced."""
+
+    def go(self, *replies, source: str = SOURCE, saved: dict | None = None) -> tuple[list, list]:
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "s.md").write_text(source, encoding="utf-8")
+        (tmp / "b.json").write_text(json.dumps(brief() if saved is None else saved), encoding="utf-8")
+        a = argparse.Namespace(
+            source=str(tmp / "s.md"), out=None, instructions=None, instructions_file=None, length=None, copy=0.75, budget=40,
+            effort="low", model=None, backend="claude", temperature=None, top_p=0.95, min_p=0.0, show=False,
+            verbose=False, extract_model=None, brief_only=False, from_brief=str(tmp / "b.json"), keep_headings=False, seed=1)
+        jobs, logs, left = [], [], list(replies)
+
+        async def run(job) -> str:
+            data = job.run_dir / report.DATA
+            self.assertEqual(list(data.iterdir()), [])  # nothing about the source is there while the planner works
+            jobs.append(job)
+            meta = {"submitted": True, "api_equivalent_cost_usd": 1.0, **job.meta}
+            job.on_finish(meta, None)
+            (data / "meta.json").write_text(json.dumps(meta))
+            (data / "events.jsonl").write_text(submitted("The new text."))
+            return "The new text."
+
+        async def ask(model, system, prompt):
+            r = left.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r, 0.01
+
+        with mock.patch.object(loop, "orchestrate", run), mock.patch.multiple(
+                common, RUNS=tmp / "runs", subscription_login=lambda m: None,
+                                 log=lambda m, dim=False: logs.append(m)), \
+                mock.patch.object(P.account, "require_credit", lambda: None), mock.patch.object(P, "_ask", ask):
+            asyncio.run(P.paraphrase(a))
+        return jobs, logs
+
+    def test_the_comparison_reaches_the_user_and_never_the_planner(self) -> None:
         from ghostdraft.prompts import build_system_prompt
-        for tags in ("offset", "quote"):
-            self.assertEqual(prompt(0.75, 30, tags), build_system_prompt(0.75, 30, [], brief=True, tags=tags))
+        jobs, logs = self.go("- added: no such thing")
+        self.assertEqual(jobs[0].system_prompt, build_system_prompt(0.75, 40))
+        self.assertNotIn("araphrase", jobs[0].task)
+        meta = report.load_meta(jobs[0].run_dir)
+        self.assertEqual((meta["check"], meta["total_cost_usd"]), ("- added: no such thing", 1.01))
+        self.assertIn("no such thing", logs[-1])
+        self.assertIn("no such thing", (jobs[0].run_dir / "README.md").read_text())
 
+    def test_a_failed_comparison_is_said(self) -> None:
+        self.assertIn("NOT compared", self.go(RuntimeError("limit"))[1][-1])
 
-class Review(unittest.TestCase):
-    TEXT = "Paris did it in 1999. I like the idea, “mostly”."
+    def test_a_runs_own_brief_works_and_an_empty_one_starts_nothing(self) -> None:
+        self.assertTrue(self.go("none", saved={"brief": brief(), "extract": {}})[0][0].task.startswith("Write an English"))
+        for over in ({"saved": {"facts": ["a"]}}, {"source": " \n"}):
+            with self.assertRaises(SystemExit):
+                self.go(**over)
 
-    def problems(self, *entries: dict) -> list[dict]:
-        import json
-        b = brief()
-        return parse_review(json.dumps({"problems": list(entries)}), self.TEXT, SOURCE,
-                            "\n".join([b["instruction"], *b["facts"]]))
+    def test_a_usable_first_answer_survives_a_broken_retry(self) -> None:
+        replies = [json.dumps(brief(facts=["Seoul, 2003"])), "Sorry, here it is."]
 
-    def test_only_problems_that_can_be_located_count(self) -> None:
-        got = self.problems({"type": "missing", "quote": "campaigners oversell it", "note": "nothing on the sales pitch"},
-                            {"type": "missing", "quote": "sunken section", "note": "only the original has it"},
-                            {"type": "missing", "quote": None, "note": "no quote"},
-                            {"type": "invented", "quote": "Paris did it in 1999", "note": "not there"},
-                            {"type": "invented", "quote": "Rome did it", "note": "misquoted"},
-                            {"type": "changed", "quote": '"mostly"', "note": "curly quotes are fine"},
-                            {"type": "style", "quote": "Paris", "note": "not a type"})
-        self.assertEqual([x["type"] for x in got], ["missing", "invented", "changed"])
-        self.assertEqual(got[0]["quote"], "campaigners oversell it")
+        async def ask(model, system, prompt):
+            return replies.pop(0), 0.0
+        with mock.patch.object(P, "_ask", ask), mock.patch.object(common, "log", lambda *a, **k: None):
+            b, record = asyncio.run(extract(SOURCE, "", "claude-x"))
+        self.assertEqual((b["facts"], record["attempts"]), (["Seoul, 2003"], 2))
 
-    def test_a_note_never_carries_the_source_to_the_writer(self) -> None:
-        got = self.problems({"type": "invented", "quote": "Paris", "note": "it removed an elevated expressway in the early 2000s"})
-        self.assertNotIn("expressway", review_message(got, 1, 5))
-
-    def test_message_depends_on_the_sample_calls_left(self) -> None:
-        got = self.problems({"type": "invented", "quote": "Paris", "note": "x"})
-        self.assertIn("Repair by drawing again", review_message(got, 1, 5))
-        self.assertIn("used up", review_message(got, 2, 0))
+    def test_a_run_from_an_older_version_still_renders(self) -> None:
+        d = Path(tempfile.mkdtemp()) / "20261224-101500"
+        (d / "data").mkdir(parents=True)
+        (d / "samples").mkdir()
+        (d / "task.md").write_text("Old task")
+        (d / "samples" / "gen_0001.txt").write_text("Old task")
+        (d / "data" / "events.jsonl").write_text(submitted("Seoul did it."))
+        (d / "data" / "source.md").write_text(SOURCE)
+        (d / "data" / "brief.json").write_text(json.dumps({"brief": {"must_keep": ["The case"]}, "extract": {}}))
+        (d / "data" / "meta.json").write_text(json.dumps({
+            "mode": "paraphrase", "brief": True, "request_words": 70, "facts": 3, "shuffle_seed": 7, "min_copy": 0.8,
+            "min_copy_met": True, "floor_refusals": 2, "extra_budget": 10,
+            "reviews": [{"problems": [{"type": "invented", "quote": "x", "note": "an old finding"}], "cost_usd": 0}]}))
+        report.render_run(d)
+        md = (d / "README.md").read_text()
+        for want in ("an old finding", "seed 7", "3 facts", "copy floor", "The case"):
+            self.assertIn(want, md)
 
 
 if __name__ == "__main__":

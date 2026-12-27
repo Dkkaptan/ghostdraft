@@ -6,7 +6,7 @@ import math
 import sqlite3
 import time
 
-CALLS_PER_CREDIT = 40  # the default budget of a piece (30) and its extension for a hard minimum (10)
+CALLS_PER_CREDIT = 40  # where a run stops by itself: BUDGET in ghostdraft/loop.py
 LOOSE_MINUTES = 60     # calls that name no piece count as one piece while they are this close together
 
 SCHEMA = """

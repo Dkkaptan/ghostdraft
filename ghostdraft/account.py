@@ -67,7 +67,7 @@ def credits_cmd(_args: argparse.Namespace) -> None:
 
 
 def connect(args: argparse.Namespace) -> None:
-    from .cli import ENV_FILE
+    from .common import ENV_FILE
     address, code = args.address.strip().rstrip("/"), args.code.strip()
     if not re.fullmatch(r"https://[\w.-]+(:\d+)?|http://127\.0\.0\.1:\d+", address):
         sys.exit(f"{address!r} is not a server address. It should look like https://name.modal.run")

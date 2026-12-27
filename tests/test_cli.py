@@ -6,13 +6,14 @@
 import asyncio
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from ghostdraft import cli
+from ghostdraft import base, cli, common
 
 
 class Base(unittest.TestCase):
@@ -27,22 +28,22 @@ class Out(Base):
         (self.dir / "a.md").write_text("mine", encoding="utf-8")
         for bad in (self.dir / "a.md", self.dir / "nope" / "a.md"):
             with self.subTest(bad=bad), self.assertRaises(SystemExit):
-                cli.out_path(str(bad))
-        self.assertIsNone(cli.out_path(None))
+                common.out_path(str(bad))
+        self.assertIsNone(common.out_path(None))
 
     def test_saves_once_and_never_overwrites(self) -> None:
-        p = cli.out_path(str(self.dir / "çıktı.md"))
-        with mock.patch.object(cli, "log"):
-            cli.save_out(p, "İlk metin.\n")
-            cli.save_out(p, "second")  # appeared meanwhile: warn, keep the file
+        p = common.out_path(str(self.dir / "çıktı.md"))
+        with mock.patch.object(common, "log"):
+            common.save_out(p, "İlk metin.\n")
+            common.save_out(p, "second")  # appeared meanwhile: warn, keep the file
         self.assertEqual(p.read_text(encoding="utf-8"), "İlk metin.\n")
 
 
 class RunDirs(Base):
     def test_runs_started_in_the_same_second_get_their_own_folder(self) -> None:
-        with mock.patch.object(cli, "RUNS", self.dir / "new" / "runs"), mock.patch.object(cli, "datetime") as dt:
+        with mock.patch.object(common, "RUNS", self.dir / "new" / "runs"), mock.patch.object(common, "datetime") as dt:
             dt.now.return_value.strftime.return_value = "20261220-120000"
-            names = [cli.new_run_dir("task").name for _ in range(3)]
+            names = [common.new_run_dir("task").name for _ in range(3)]
         self.assertEqual(names, ["20261220-120000", "20261220-120000-2", "20261220-120000-3"])
 
 
@@ -63,7 +64,7 @@ class Commands(unittest.TestCase):
 
     def test_paraphrase_runs_with_the_construction_settings(self) -> None:
         a, b = self.parsed("construction", "a task"), self.parsed("paraphrase", "source.md")
-        for name in ("budget", "effort", "tags", "temperature", "top_p", "min_p"):
+        for name in ("budget", "effort", "copy", "temperature", "top_p", "min_p"):
             self.assertEqual(getattr(a, name), getattr(b, name), name)
 
     def test_temperature_is_the_planners_unless_the_user_sets_it(self) -> None:
@@ -79,8 +80,8 @@ class Commands(unittest.TestCase):
 
 class Sampling(unittest.TestCase):
     def body(self, **settings) -> dict:
-        with mock.patch.dict(cli.os.environ, GHOSTDRAFT_BASE_URL="http://x", GHOSTDRAFT_API_KEY="k"):
-            lm = cli.BaseLM()
+        with mock.patch.dict(os.environ, GHOSTDRAFT_BASE_URL="http://x", GHOSTDRAFT_API_KEY="k"):
+            lm = base.BaseLM()
         for k, v in settings.items():
             setattr(lm, k, v)
         reply = mock.Mock(status_code=200, json=lambda: {"choices": [{"text": "t"}]})
@@ -89,7 +90,7 @@ class Sampling(unittest.TestCase):
         return post.call_args.kwargs["json"]
 
     def test_min_p_is_sent_only_when_set(self) -> None:
-        self.assertEqual(self.body()["top_p"], cli.TOP_P)
+        self.assertEqual(self.body()["top_p"], base.TOP_P)
         self.assertNotIn("min_p", self.body())
         sent = self.body(top_p=1.0, min_p=0.02)
         self.assertEqual((sent["top_p"], sent["min_p"]), (1.0, 0.02))

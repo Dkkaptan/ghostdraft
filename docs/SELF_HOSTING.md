@@ -32,8 +32,11 @@ uv run --script ~/.agents/skills/ghostdraft/server/deploy.py
 ```
 
 This downloads about 62 GB of weights into your Modal storage, installs the corrected tokenizer, deploys the server
-and saves its address and key to `~/.ghostdraft/.env`. It runs on one A100 80 GB GPU, which sleeps after 5 idle
-minutes, so you pay for the GPU only while it is awake.
+and saves its address and key to `~/.ghostdraft/.env`, with a copy in `~/.ghostdraft/gateway.env`. It runs on one
+A100 80 GB GPU, which sleeps after 5 idle minutes, so you pay for the GPU only while it is awake.
+
+The address ends in a random name, and running the script again keeps it, along with the key. Keep the address to yourself, like
+the key. `--new-key` replaces the key.
 
 If you already have an endpoint, save its address and key yourself:
 
@@ -68,6 +71,8 @@ for example [vLLM](https://docs.vllm.ai), with:
 - `POST /v1/completions` and `GET /v1/models`, with the key sent as a bearer token
 - [TildeAI/TildeOpen-30b](https://huggingface.co/TildeAI/TildeOpen-30b), served under the model name `base`
 - a context of 8,192 tokens. In bfloat16 the weights take about 62 GB, so plan for an 80 GB GPU
+
+**Keep the server itself off the public internet.** Put a proxy in front of it that lets only the `/v1` paths through.
 
 **Use the corrected tokenizer.** vLLM loads the fast tokenizer, and the one that transformers converts from the stock
 model files puts a stray space token between words, so the model reads and writes garbage. Download the model to a

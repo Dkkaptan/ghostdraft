@@ -22,6 +22,7 @@ main() {
   if ! command -v uv >/dev/null 2>&1; then
     echo "Installing uv..."
     curl -LsSf https://astral.sh/uv/install.sh | sh
+    command -v uv >/dev/null 2>&1 || { echo "uv could not be installed, so nothing was changed. See https://docs.astral.sh/uv/" >&2; exit 1; }
   fi
 
   # A copy that is a git checkout belongs to somebody who works on it: leave it alone.
@@ -44,7 +45,7 @@ main() {
   if [ ! -e "$link" ] && [ ! -L "$link" ]; then
     ln -s "$skill" "$link"
   elif [ "$(cd "$link" 2>/dev/null && pwd -P)" != "$(cd "$skill" && pwd -P)" ]; then
-    echo "Note: Claude Code has another copy in $link, which was left as it is."
+    echo "Note: Claude Code has another copy in $link. It was left as it is, and Claude Code goes on using it."
   fi
 
   echo "Preparing the skill (the first time takes a minute)..."

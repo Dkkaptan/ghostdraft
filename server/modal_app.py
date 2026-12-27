@@ -28,7 +28,6 @@ download_image = modal.Image.debian_slim(python_version="3.12").uv_pip_install(
 vllm_image = (
     modal.Image.debian_slim(python_version="3.12")
     .uv_pip_install("vllm==0.34.0", "transformers==5.22.2", "huggingface_hub[hf_transfer]")  # tokcheck verified on these
-    .env({"VLLM_USE_V1": "1"})
 )
 
 
@@ -118,7 +117,9 @@ def tokcheck():
     max_containers=1,  # hard cap on spend: never more than one GPU
 )
 @modal.concurrent(max_inputs=16)
-@modal.web_server(port=8000, startup_timeout=20 * 60)
+# The label is the address: <workspace>--<label>.modal.run. deploy.py passes a random one
+# and keeps it. Unset, Modal names it after the app.
+@modal.web_server(port=8000, startup_timeout=20 * 60, label=os.environ.get("GHOSTDRAFT_GPU_LABEL") or None)
 def serve():
     cmd = [
         "vllm", "serve", MODEL_DIR,
@@ -127,7 +128,6 @@ def serve():
         "--api-key", os.environ["GHOSTDRAFT_API_KEY"],
         "--dtype", "bfloat16",
         "--max-model-len", str(MAX_MODEL_LEN),
-        "--gpu-memory-utilization", "0.92",
         "--generation-config", "vllm",  # ignore any sampling defaults shipped with the weights
     ]
     subprocess.Popen(cmd)

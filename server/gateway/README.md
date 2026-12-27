@@ -20,9 +20,18 @@ Put the GPU server online first (`server/deploy.py`), and set a monthly spending
 scripts/admin deploy
 ```
 
-Keep a copy of `~/.ghostdraft/gateway.env`. Without its `CODE_SECRET`, everybody needs a new code.
+Keep a copy of `~/.ghostdraft/gateway.env`. Without its `CODE_SECRET`, everybody needs a new code. It also holds the GPU's
+key and address.
+
+The GPU's address ends in a random name. Keep it to yourself: whoever has it can wake the GPU, which costs you money.
+Running `server/deploy.py` again keeps the address and the key. Run `scripts/admin deploy` after it.
 
 If you ever gave somebody the GPU's own key, replace that key: the gateway cannot count or stop people who go around it.
+
+```bash
+uv run --script server/deploy.py --new-key
+scripts/admin deploy
+```
 
 ## Day to day
 

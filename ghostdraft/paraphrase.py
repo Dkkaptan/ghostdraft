@@ -3,16 +3,13 @@
 1. backtranslate  one single-turn call (Sonnet by default) reads the source and returns the request that would
                   have led to it: an instruction, plus the few facts it rests on. It is capped at a fraction of
                   the source's length. A script checks it; one retry with the problems listed.
-2. construct      the construction loop with its own settings (cli.COPY, BUDGET, EFFORT, TAGS) and its own
-                  prompt. The planner is told nothing about a source, and no rule is added.
-3. review         at `submit`, one call compares the text with the source and returns what the request asked
-                  for and is missing, and claims that are changed or invented. The planner hears of it only
-                  if there is something to repair. After REVIEW_ROUNDS reports the text is accepted, and what was
-                  last reported is shown at the end of the run.
+2. construct      the same run as `construction`, with the same prompt and settings. The planner is told nothing about a source.
+3. check          after the text is printed and saved, one call compares it with the source and tells the user what is
+                  changed, added or left out. It never reaches the planner and never changes the text.
 
-Why so little: up to V2 step 1 took the source apart into core points, limits, optional material and must-keep
-items. For a 239-word text that made a 355-word task, an outline of the whole piece, and the planner
-rebuilt the original's order from it and patched in what the draws lacked.
+The request is kept short on purpose. A request that passes on everything turns into an outline of the source, and the planner
+then rebuilds the source from it. That was so in V2, and again on 27 December 2026, when a request without a limit was
+tried on five sources: it came out as long as the source and in its order.
 
 The planner never sees the source: its wording and order would come back. The source is held in memory
 during the run and written to data/source.md only when it ends, so Read/Grep/Glob cannot reach it.
@@ -25,29 +22,17 @@ import json
 import random
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
-from . import account, codex, textsim
-from .prompts import BACKTRANSLATE, BACKTRANSLATE_RETRY, REVIEW, build_paraphrase_prompt
+from . import account, codex, common, loop, report, textsim
+from .prompts import BACKTRANSLATE, BACKTRANSLATE_RETRY, CHECK, build_system_prompt
 
-DEFAULT_EXTRACT_MODEL = "claude-sonnet-5-5"  # also makes the content check
+DEFAULT_EXTRACT_MODEL = "claude-sonnet-5-6"  # also makes the check
 BRIEF_RUN = 6    # a request sharing this many consecutive words with the source is flagged
-FINAL_BLOCK = 8  # submit is refused while the text shares a run this long with the source
-FLOOR_EXTRA = 10  # with --min-copy: sample calls allowed past --budget while the floor is unmet
-REQUEST_SHARE, REQUEST_MIN, REQUEST_MAX = 0.3, 90, 300  # words of the request, against the source's words
+REQUEST_SHARE, REQUEST_MIN, REQUEST_MAX = 0.3, 90, 600  # words of the request, against the source's words
 ASK_SHARE = 0.75  # the model is told this share of the limit, because it overshoots any number it is given
 HEADING_WORDS = 15  # with --keep-headings: extra words allowed per section
-REVIEW_ROUNDS = 2  # content checks at submit; the judge is noisy, so it cannot block for ever
-
-
-def fraction(v: str) -> float:
-    """--min-copy accepts 0.8, 80 or 80%."""
-    x = float(str(v).strip().rstrip("%"))
-    x = x / 100 if x > 1 else x
-    if not 0 < x < 1:
-        raise argparse.ArgumentTypeError("give a share between 0 and 1, or a percentage such as 80")
-    return x
-
 
 # ---------------------------------------------------------------- the request: backtranslate and check
 
@@ -71,6 +56,8 @@ def _json_object(text: str) -> dict:
 
 def parse_brief(text: str) -> dict:
     brief = _json_object(text)
+    if isinstance(brief.get("brief"), dict):  # a run's own data/brief.json
+        brief = brief["brief"]
     if "instruction" not in brief and ("core" in brief or "units" in brief):
         raise ValueError("this brief is from an older version, which listed the source's points: extract it again")
     for key in ("facts", "headings"):
@@ -98,11 +85,13 @@ def check_brief(brief: dict, source: str, keep_headings: bool = False) -> list[s
                         "what the writer can do without, instead of squeezing it in")
     for k in textsim.missing_items(source, brief["headings"]):
         problems.append(f"headings item {k!r} does not occur in the original: copy it exactly, or drop it")
-    numbers = set(re.findall(r"\d+(?:[.,]\d+)*", source))
+    def digits(x: str) -> str:  # 12.500 in a Turkish source is 12,500 in an English request
+        return re.sub(r"[.,]", "", x)
+
+    numbers = {digits(x) for x in re.findall(r"\d+(?:[.,]\d+)*", source)}
     for fact in brief["facts"]:
-        if new := [x for x in re.findall(r"\d+(?:[.,]\d+)*", fact) if x not in numbers]:
-            problems.append(f"fact {fact!r} has a number that is not in the original ({', '.join(new)}): write numbers "
-                            "as the original does")
+        if new := [x for x in re.findall(r"\d+(?:[.,]\d+)*", fact) if digits(x) not in numbers]:
+            problems.append(f"fact {fact!r} has a number that is not in the original ({', '.join(new)})")
     for note in [brief["instruction"], *brief["facts"]]:
         runs = textsim.shared_ngrams(note, source, BRIEF_RUN, brief["headings"] + quotations(brief, source))
         if runs:
@@ -113,6 +102,14 @@ def check_brief(brief: dict, source: str, keep_headings: bool = False) -> list[s
 
 
 async def _ask(model: str, system: str, prompt: str) -> tuple[str, float]:
+    """`_call`, with a failed login or a used-up plan as a ModelError."""
+    try:
+        return await _call(model, system, prompt)
+    except Exception as e:  # noqa: BLE001
+        raise common.ModelError(f"{model} could not be asked: {e}") from e
+
+
+async def _call(model: str, system: str, prompt: str) -> tuple[str, float]:
     """One single-turn call with no tools. Returns the reply text and its API-equivalent cost
     (0 on Codex, which has no per-run price)."""
     if codex.handles(model):
@@ -133,7 +130,7 @@ async def _ask(model: str, system: str, prompt: str) -> tuple[str, float]:
 
 async def extract(source: str, instructions: str, model: str, keep_headings: bool = False) -> tuple[dict, dict]:
     """The request behind the source, checked by script, with one retry. Returns (brief, extract record)."""
-    from .cli import log
+    log = common.log
     prompt = (f"Requester's instructions for the new piece:\n{instructions.strip() or '(none)'}\n\n"
               f"Instruction and facts together: at most {round(request_limit(source) * ASK_SHARE)} words."
               + (f" The section headings will be kept: list the facts in the original's order, and use up to "
@@ -151,10 +148,9 @@ async def extract(source: str, instructions: str, model: str, keep_headings: boo
         record["attempts"] += 1
         record["cost_usd"] += cost
         try:
-            brief = parse_brief(reply)
+            brief = parse_brief(reply)  # if this fails, an earlier usable answer stays
         except (ValueError, json.JSONDecodeError) as e:
             problems = [f"the reply is not a valid brief: {e}"]
-            brief = None
             continue
         problems = check_brief(brief, source, keep_headings)
         if not problems:
@@ -196,43 +192,10 @@ def render_task(brief: dict, instructions: str = "", length: int | None = None) 
     L += ["", "Bring in no facts, names, figures or quotations that are not given here."]
     if brief["headings"]:
         L += ["", "Use these headings, exactly and in this order:", ""] + [f"- {h}" for h in brief["headings"]]
-    if instructions.strip():  # grade.py finds them by this heading
+    if instructions.strip():
         L += ["", "Where the instructions below ask for something else, they win.",
               "", "## Requester's instructions", "", instructions.strip()]
     return "\n".join(L) + "\n"
-
-
-# ---------------------------------------------------------------- the content check at submit
-
-def parse_review(reply: str, text: str, source: str, request: str) -> list[dict]:
-    """The reported problems that hold up: each must quote exactly, a missing item from the request and any
-    other problem from the text. A note that repeats the source's wording is replaced, since the writer reads it."""
-    out = []
-    for x in _json_object(reply).get("problems") or []:
-        if not isinstance(x, dict) or x.get("type") not in ("missing", "changed", "invented"):
-            continue
-        quote = str(x.get("quote") or "").strip()
-        if not quote or textsim.norm(quote) not in textsim.norm(request if x["type"] == "missing" else text):
-            continue
-        note = str(x.get("note") or "").strip()
-        if textsim.shared_ngrams(note, source, BRIEF_RUN, [quote]):
-            note = "does not match the original"
-        out.append({"type": x["type"], "quote": quote, "note": note})
-    return out
-
-
-def review_message(problems: list[dict], round_: int, calls_left: int) -> str:
-    L = [f"A fact-checker compared your text with the task and with the author's own material (report {round_} of "
-         f"{REVIEW_ROUNDS}):"]
-    for x in problems:
-        where = "missing, though the task gives it" if x["type"] == "missing" else x["type"]
-        L.append(f"- {where}: «{x['quote']}»: {x['note']}")
-    L.append(f"You have {calls_left} sample calls left. Repair by drawing again: go back to the last sound "
-             "sentence before the problem and let the base model continue from there. Fix by hand only a name, a "
-             "number or a word or two; cut an invention that nothing depends on. Then submit again."
-             if calls_left else
-             "The sample calls are used up: cut what is wrong, or correct it in as few words as you can, and submit again.")
-    return "\n".join(L)
 
 
 # ---------------------------------------------------------------- the run
@@ -245,17 +208,21 @@ def paraphrase_checks(text: str, source: str, keep: list[str]) -> dict:
 
 
 async def paraphrase(args: argparse.Namespace) -> None:
-    from . import cli
-    out = cli.out_path(args.out)
-    source = Path(args.source).read_text(encoding="utf-8")
+    from .cli import loop_settings
+    out = common.out_path(args.out)
+    # NFC: text from a PDF or a Mac may hold "ş" as two characters, which breaks every comparison
+    source = unicodedata.normalize("NFC", Path(args.source).read_text(encoding="utf-8-sig"))
+    if not source.strip():
+        sys.exit(f"{args.source} is empty.")
     source_words = len(textsim.words(source))
     length = args.length or max(round(source_words, -1), 10)
     instructions = (Path(args.instructions_file).read_text(encoding="utf-8") if args.instructions_file
                     else args.instructions or "")
-    args.model = cli.resolve_model(args.model, args.backend)
+    args.model = common.resolve_model(args.model, args.backend)
     args.extract_model = args.extract_model or (args.model if codex.handles(args.model) else DEFAULT_EXTRACT_MODEL)
-    cli.subscription_login(args.model)
+    common.subscription_login(args.model)
     if not args.brief_only:  # that needs no GPU
+        common.load_tokenizer()
         account.require_credit()
 
     if args.from_brief:
@@ -263,108 +230,59 @@ async def paraphrase(args: argparse.Namespace) -> None:
             raw = parse_brief(Path(args.from_brief).read_text(encoding="utf-8"))
         except ValueError as e:
             sys.exit(f"--from-brief: {e}")
+        if not raw["instruction"]:
+            sys.exit("--from-brief: this file has no `instruction`, so nothing was started.")
         problems = check_brief(raw, source, args.keep_headings)
         for p in problems:
-            cli.log(f"brief: warning: {p}")
+            common.log(f"brief: warning: {p}")
         record = {"model": None, "from_file": str(args.from_brief), "attempts": 0, "cost_usd": 0.0,
                   "problems": problems}
     else:
         raw, record = await extract(source, instructions, args.extract_model, args.keep_headings)
     if args.brief_only:
         print(json.dumps(raw, indent=2, ensure_ascii=False))
-        cli.save_out(out, json.dumps(raw, indent=2, ensure_ascii=False))
+        common.save_out(out, json.dumps(raw, indent=2, ensure_ascii=False))
         spent = "" if codex.handles(args.extract_model) else f"brief cost ${record['cost_usd']:.2f} API-equivalent. "
-        cli.log(f"\n{spent}Check it, then run:\n"
+        common.log(f"\n{spent}Check it, then run:\n"
                 f"  ghostdraft paraphrase {args.source} --from-brief BRIEF.json")
         return
 
     seed = args.seed if args.seed is not None else random.randrange(10**6)
     brief = arrange(raw, seed, args.keep_headings)
-    keep, quoted = brief["must_keep"], quotations(brief, source)
+    keep = brief["must_keep"]
     task = render_task(brief, instructions, length)
-    run_dir = cli.new_run_dir(task)
-    (run_dir / cli.report.DATA / "brief.json").write_text(
-        json.dumps({"brief": brief, "extract": record}, indent=2, ensure_ascii=False), encoding="utf-8")
-
-    # What the check may call missing: not the requester's own wishes, which it judges separately
-    request = "\n".join([brief["instruction"], *brief["facts"]])
-    waived: list[str] = []
-    reviews: list[dict] = []
-
-    def block_submit(text: str, spent: bool) -> str | None:
-        missing = textsim.missing_items(text, keep)
-        if missing and args.min_copy is not None and spent:
-            # With a copy floor and no sample calls left, the floor outranks completeness: record, don't block.
-            waived[:] = missing
-        elif missing:
-            return ("these headings are missing (write them exactly as listed): "
-                    + ", ".join(repr(m) for m in missing))
-        n, run = textsim.longest_shared_run(text, source, keep + quoted)
-        if n >= FINAL_BLOCK:
-            return (f"the text repeats {n} consecutive words of the original («{run}»). Replace that passage with "
-                    "base-model wording or rebuild the sentence.")
-        return None
-
-    async def review(text: str, calls_left: int) -> str | None:
-        if len(reviews) >= REVIEW_ROUNDS:
-            return None
-        cli.log(f"  content check {len(reviews) + 1} of {REVIEW_ROUNDS}: {args.extract_model}", dim=True)
-        rec = {"problems": [], "cost_usd": 0.0}
-        reviews.append(rec)
-        try:
-            reply, rec["cost_usd"] = await _ask(args.extract_model, REVIEW, (
-                f"Requester's instructions for the new piece:\n{instructions.strip() or '(none)'}\n\n"
-                f"THE REQUEST:\n<request>\n{request}\n</request>\n\nTHE ORIGINAL:\n<original>\n{source.strip()}\n</original>\n\n"
-                f"THE NEW PIECE:\n<new>\n{text.strip()}\n</new>"))
-            rec["problems"] = parse_review(reply, text, source, request)
-        except Exception as e:  # noqa: BLE001 - a failed check must not cost the user the finished text
-            rec["error"] = f"check failed: {type(e).__name__}: {e}"
-            cli.log(f"  content {rec['error']}")
-            return None
-        cli.log(f"  content check: {len(rec['problems'])} problem(s)", dim=True)
-        return review_message(rec["problems"], len(reviews), calls_left) if rec["problems"] else None
-
+    run_dir = common.new_run_dir(task)
     def on_finish(meta: dict, sp) -> None:
-        (run_dir / cli.report.DATA / "source.md").write_text(source, encoding="utf-8")
-        checks = sum(r["cost_usd"] for r in reviews)
-        meta["extract_cost_usd"], meta["review_cost_usd"] = round(record["cost_usd"], 4), round(checks, 4)
+        data = run_dir / report.DATA  # both only now: during the run the planner may read this folder
+        (data / "source.md").write_text(source, encoding="utf-8")
+        (data / "brief.json").write_text(json.dumps({"brief": brief, "extract": record}, indent=2, ensure_ascii=False),
+                                         encoding="utf-8")
+        meta["extract_cost_usd"] = round(record["cost_usd"], 4)
         meta["total_cost_usd"] = None if codex.handles(args.model) else round(
-            (meta.get("api_equivalent_cost_usd") or 0) + record["cost_usd"] + checks, 4)
-        meta["reviews"] = reviews
+            (meta.get("api_equivalent_cost_usd") or 0) + record["cost_usd"], 4)
         if sp is not None:
             meta["paraphrase"] = paraphrase_checks(sp.text, source, keep)
-        if args.min_copy is not None:
-            meta["must_keep_waived"] = list(waived) if sp is not None else []
 
-    await cli.orchestrate(cli.Job(
-        run_dir=run_dir, task=task,
-        system_prompt=build_paraphrase_prompt(
-            args.copy, args.budget, args.tags, args.min_copy, FLOOR_EXTRA),
-        model=args.model, effort=args.effort, budget=args.budget, copy=args.copy, tags=args.tags,
-        verbose=args.verbose, show=args.show, exclude=frozenset({1}),
-        temperature=args.temperature, top_p=args.top_p, min_p=args.min_p,
-        meta={"mode": "paraphrase", "brief": True, "source_file": Path(args.source).name,
-              "source_words": source_words, "extract_model": record["model"], "review_model": args.extract_model,
-              "shuffle_seed": seed, "facts": len(brief["facts"]), "request_words": request_words(brief),
-              "order": brief["order"], "must_keep": len(keep), "length_target": length},
-        block_submit=block_submit, review=review,
-        on_finish=on_finish, min_copy=args.min_copy,
-        extra_budget=FLOOR_EXTRA if args.min_copy is not None else 0, out=out,
-    ))
-    last = reviews[-1] if reviews else {"error": "no content check ran"}
-    if last.get("error"):
-        cli.log(f"meaning: NOT checked against the source ({last['error']})")
-    elif not last["problems"]:
-        cli.log("meaning: checked against the source, nothing missing, changed or invented was found")
-    else:  # the last allowed report: the writer revised after it, and that revision was not checked again
-        cli.log("meaning: the last check found these. The text was revised afterwards but not checked again, so look:")
-        for x in last["problems"]:
-            cli.log(f"  - {x['type']}: {x['note']} «{x['quote']}»")
+    text = await loop.orchestrate(loop.Job(
+        run_dir=run_dir, task=task, system_prompt=build_system_prompt(args.copy, args.budget),
+        meta={"mode": "paraphrase", "source_file": Path(args.source).name, "source_words": source_words,
+              "extract_model": record["model"], "shuffle_seed": seed, "facts": len(brief["facts"]),
+              "request_words": request_words(brief), "order": brief["order"], "must_keep": len(keep),
+              "length_target": length},
+        on_finish=on_finish, out=out, **loop_settings(args)))
+    try:  # the text is already printed and saved: a failed check costs the user nothing
+        found, cost = await _ask(args.extract_model, CHECK, (
+            f"The user's instructions for the new piece:\n{instructions.strip() or '(none)'}\n\n"
+            f"THE ORIGINAL:\n<original>\n{source.strip()}\n</original>\n\nTHE NEW PIECE:\n<new>\n{text.strip()}\n</new>"))
+        report.add_check(run_dir, found.strip(), cost)
+        common.log("\ncompared with the source:\n" + found.strip())
+    except Exception as e:  # noqa: BLE001
+        common.log(f"\nNOT compared with the source: {type(e).__name__}: {e}")
 
 
 def add_parser(sub) -> None:
     import asyncio
-    from . import cli
+    from .cli import add_loop_args
     p = sub.add_parser("paraphrase", help="work out the request behind a text and construct a new piece from it")
     p.add_argument("source", help="file holding the text to paraphrase")
     p.add_argument("-o", "--out", help="also save the result to this file (never overwrites)")
@@ -373,13 +291,8 @@ def add_parser(sub) -> None:
     p.add_argument("--length", type=int, help="target length in words (default: about the source's)")
     p.add_argument("--keep-headings", action="store_true",
                    help="keep the source's section headings and the order of its points (default: both are free)")
-    p.add_argument("--copy", type=float, default=cli.COPY,
-                   help=f"target share of tokens from the base model (default {cli.COPY})")
-    p.add_argument("--min-copy", type=fraction, metavar="SHARE",
-                   help="hard floor on the base model's share, e.g. 80 or 0.8: submit refuses anything below it, "
-                        f"and up to {FLOOR_EXTRA} extra sample calls are allowed while it is unmet (default: none)")
-    cli.add_loop_args(p)
-    p.add_argument("--extract-model", help="reads the source: works out the request and checks the result "
+    add_loop_args(p)
+    p.add_argument("--extract-model", help="reads the source: works out the request and compares the result "
                                            "(default: Sonnet on claude, the planner's model on codex)")
     p.add_argument("--seed", type=int, help="shuffle seed (default: random, recorded in meta.json)")
     p.add_argument("--brief-only", action="store_true",
