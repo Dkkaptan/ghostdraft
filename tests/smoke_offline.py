@@ -53,7 +53,7 @@ def main() -> None:
     texts = itertools.cycle([p.read_text(encoding="utf-8") for p in pool])
 
     class ReplayLM:
-        key, limit = "", None
+        key, limit, ignored = "", None, False
 
         def __init__(self, run: str | None = None) -> None:
             self.calls = 0
@@ -61,7 +61,7 @@ def main() -> None:
         async def warm(self) -> float:
             return 0.0
 
-        async def complete(self, prompt: str, n: int, temperature: float, max_tokens: int) -> list[str]:
+        async def complete(self, prompt: str, n: int, temperature: float, max_tokens: int, *_penalties) -> list[str]:
             self.calls += 1
             return [next(texts) for _ in range(n)]
 
@@ -73,7 +73,8 @@ def main() -> None:
         args = argparse.Namespace(source=a.paraphrase, instructions="", instructions_file=None, length=None,
                                   copy=loop.COPY, min_copy=a.min_copy, budget=a.budget, effort=a.effort, model=a.model,
                                   extract_model=None, backend=a.backend, seed=1,
-                                  temperature=a.temperature, top_p=base.TOP_P, min_p=base.MIN_P, keep_headings=a.keep_headings,
+                                  temperature=a.temperature, top_p=base.TOP_P, min_p=base.MIN_P,
+                                  repetition_penalty=None, frequency_penalty=None, keep_headings=a.keep_headings,
                                   brief_only=False,
                                   from_brief=a.from_brief, show=False, verbose=True,
                                   out=a.out)
@@ -81,7 +82,8 @@ def main() -> None:
         return
     args = argparse.Namespace(task=a.task, file=None, context=None, brief=False, copy=loop.COPY, min_copy=a.min_copy, budget=a.budget,
                               effort=a.effort, model=a.model, backend=a.backend, show=False, verbose=True,
-                              temperature=a.temperature, top_p=base.TOP_P, min_p=base.MIN_P, out=a.out)
+                              temperature=a.temperature, top_p=base.TOP_P, min_p=base.MIN_P,
+                              repetition_penalty=None, frequency_penalty=None, out=a.out)
     asyncio.run(cli.construction(args))
 
 

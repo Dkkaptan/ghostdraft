@@ -212,5 +212,15 @@ class Runs(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (archive / d.name).iterdir()), ["final.txt", "meta.json", "task.txt"])
 
 
+class Penalties(unittest.TestCase):
+    def test_a_draw_shows_only_the_penalties_that_were_on(self) -> None:
+        from ghostdraft.trajectory import _penalties
+        run = mock.Mock(meta={})
+        self.assertEqual(_penalties(run, {"repetition_penalty": 1}), "")
+        self.assertEqual(_penalties(run, {"repetition_penalty": 1.05}), " · repetition penalty 1.05")
+        run.meta = {"repetition_penalty": 1.0, "frequency_penalty": 0.3}  # fixed by the user
+        self.assertEqual(_penalties(run, {"repetition_penalty": 1.05}), " · frequency penalty 0.3")
+
+
 if __name__ == "__main__":
     unittest.main()

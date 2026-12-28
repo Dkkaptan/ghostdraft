@@ -25,7 +25,7 @@ from .access import OWNER, make_code, read_code, slug
 from .ledger import CALLS_PER_CREDIT, Ledger
 
 LIMITS = {"n": (int, 1, 8), "max_tokens": (int, 1, 700), "temperature": (float, 0.1, 2.0), "top_p": (float, 0.0, 1.0),
-          "min_p": (float, 0.0, 1.0)}
+          "min_p": (float, 0.0, 1.0), "repetition_penalty": (float, 1.0, 2.0), "frequency_penalty": (float, 0.0, 2.0)}
 MAX_PROMPT = 60_000  # characters; the model's own limit is 8,192 tokens
 UNREADABLE = "The base model's answer could not be read. Try again in a few minutes."
 
@@ -110,7 +110,8 @@ class Gateway:
             raise
         self.ledger.worked(name, piece, time.monotonic() - t)
         await self.keep()
-        return {"choices": texts}
+        # the settings too, so that the skill can tell a gateway that passed a penalty on from one that dropped it
+        return {"choices": texts, "settings": {k: body[k] for k in LIMITS if k in body}}
 
     async def keep(self) -> None:
         """Save the ledger after a draw. A failure must not replace the draw's own answer: the change stays in the

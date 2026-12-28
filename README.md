@@ -78,7 +78,7 @@ Say it in plain words. Your agent turns it into the right settings.
 - "show me the request first", to see and edit what a paraphrase will be written from
 - "at least 80% base model", a hard minimum. Without it, 90% is only a target, and a text can end up well below. The price: the
   planner may leave out facts to reach it, so it isn't recommended for most pieces
-- "use Codex", "maximum effort", "temperature 1.2", "colour the text by source"
+- "use Codex", "maximum effort", "temperature 1.2", "repetition penalty 1.05", "colour the text by source"
 - "how many ghostdraft credits do I have?", "compare my last five runs"
 
 Give it your facts and wishes, and little else. Every extra rule leaves the base model less room, and more of the text
@@ -125,6 +125,17 @@ uses the GPU.
 `--temperature`, the planner chooses one for each draw, usually about 1.05. Below 1 the base model tends to repeat itself.
 The default for `--top-p` is 0.95.
 `--top-p 1 --min-p 0.02` allows rarer words but still drops the very unlikely ones. It has not been compared yet.
+
+Two penalties make the base model repeat itself less. Both are off, but the planner may turn them on for a draw. A value you set
+holds for every draw, and "off" (`1` and `0`) keeps the planner from using them.
+
+- `--repetition-penalty 1.05` acts on every word that is already in the prompt or the draw, so also on names and figures. High
+  values break sentences.
+- `--frequency-penalty 0.2` acts only on words that the draw itself has used, and grows with each use.
+
+They need a server from after version 1.2.0. An older one leaves them out, and the run says so.
+
+All settings in one place: [docs/PARAMETERS.md](docs/PARAMETERS.md).
 
 ## Update
 

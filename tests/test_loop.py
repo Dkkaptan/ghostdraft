@@ -27,25 +27,29 @@ class Loop(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name).resolve()
 
-    def go(self, *turns, gpu=lambda k: None, session="s", **over):
+    def go(self, *turns, gpu=lambda k: None, session="s", old_server=False, **over):
         """Each of `turns` plays the planner for one turn. `gpu(k)` may raise at the k-th draw.
         Sets .out, .code, .meta, .run, .said (tool replies) and .logs."""
         self.said, self.logs, left, draws = [], [], list(turns), []
+        self.penalties = penalties = []
 
         class LM:
-            key, limit, calls = "", None, 0
+            key, limit, calls, ignored = "", None, 0, False
 
             def __init__(self, run=None): pass
             async def warm(self): return 0.0
 
-            async def complete(self, prompt, n, temperature, max_tokens):
+            async def complete(self, prompt, n, temperature, max_tokens, repetition, frequency):
                 draws.append((n, temperature, max_tokens))
+                penalties.append((repetition, frequency))
+                self.ignored = old_server and (repetition, frequency) != (1.0, 0.0)
                 self.calls += 1
                 gpu(len(draws))
                 return [SAMPLE] * n
 
         async def planner(*, tools, prompt, **kw):
             by = {t.name: t.handler for t in tools}
+            self.offered = {k for t in tools if t.name == "sample" for k in t.input_schema["properties"]}
 
             async def call(name, **a):
                 r = await by[name](a)
@@ -57,6 +61,7 @@ class Loop(unittest.TestCase):
         args = argparse.Namespace(**{**dict(
             task="Say something about a harbour.", file=None, context=None, brief=False, copy=loop.COPY, min_copy=None, budget=3, effort="low",
             model="gpt-test", backend=None, show=False, verbose=False, temperature=None, top_p=0.95, min_p=0.0,
+            repetition_penalty=None, frequency_penalty=None,
             out=str(self.dir / "out.md")), **over})
         out, self.code = io.StringIO(), 0
         with mock.patch.object(common, "RUNS", self.dir / "runs"), mock.patch.object(base, "BaseLM", LM), \
@@ -231,6 +236,29 @@ class Loop(unittest.TestCase):
             await call("submit", draft="x")
         self.go(turn, temperature=0.9)
         self.assertEqual(self.draws[0][1], 0.9)
+
+    def test_penalties_are_off_unless_the_planner_or_the_user_sets_them(self) -> None:
+        async def turn(call):
+            await call("sample", prompt="p", n=1)
+            await call("sample", prompt="p", n=1, repetition_penalty=1.05, frequency_penalty="7")
+            await call("submit", draft="x")
+        self.go(turn)
+        self.assertEqual(self.penalties, [(1.0, 0.0), (1.05, 1.0)])
+        self.assertTrue({"repetition_penalty", "frequency_penalty"} <= self.offered)
+        self.go(turn, repetition_penalty=1.0, frequency_penalty=0.3, out=str(self.dir / "b.md"))  # the user's: not the planner's to change
+        self.assertEqual(self.penalties, [(1.0, 0.3), (1.0, 0.3)])
+        self.assertFalse({"repetition_penalty", "frequency_penalty"} & self.offered)
+        self.assertIn("repetition penalty 1, frequency penalty 0.3", (self.run_dir / "README.md").read_text(encoding="utf-8"))
+
+    def test_a_server_without_penalties_is_reported(self) -> None:
+        async def turn(call):
+            await call("sample", prompt="p", n=1)
+            await call("sample", prompt="p", n=1, repetition_penalty=1.1)
+            await call("submit", draft="x")
+        self.go(turn, old_server=True)
+        self.assertNotIn("drawn without them", self.said[0])
+        self.assertIn("drawn without them", self.said[1])
+        self.assertTrue(self.meta["penalties_ignored"])
 
     def test_the_task_is_not_borrowed_wording_and_a_document_is(self) -> None:
         doc = self.dir / "notes.md"

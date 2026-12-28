@@ -46,6 +46,15 @@ def _saved_rate(run: Run) -> str:
     return "" if rate is None else f"**{rate:.1%} copied**"
 
 
+def _penalties(m: dict) -> str:
+    """The penalties of a run, for its settings. Runs from before them have none."""
+    if "repetition_penalty" not in m:
+        return ""
+    return "".join(f", {name} penalty " + ("off unless the planner used it" if m[key] is None else f"{m[key]:g}")
+                   for name, key in (("repetition", "repetition_penalty"), ("frequency", "frequency_penalty"))) \
+        + (" (the server ignored them)" if m.get("penalties_ignored") else "")
+
+
 def render_readme(run: Run) -> str:
     m, sp = run.meta, run.final
     L = [f"# {esc(_title(run))}", _nav("README.md", run), ""]
@@ -81,7 +90,7 @@ def render_readme(run: Run) -> str:
               if not run.current_rate else []),
             ("sample budget", str(m.get("budget", "–"))),
             *([("sampling", f"temperature {m.get('temperature') or 'chosen by the planner'}, "
-                            f"top_p {m['top_p']}, min_p {m.get('min_p', 0)}")] if "top_p" in m else []),
+                            f"top_p {m['top_p']}, min_p {m.get('min_p', 0)}" + _penalties(m))] if "top_p" in m else []),
             ("context documents", ", ".join(f"gen {c['gen']} = {c['name']}" for c in ctx) if ctx else
              ", ".join(f"gen {g}" for g in sorted(run.input_ids - {1})) or "none"),
             ("thinking text", m.get("thinking_display", "omitted (only token counts were kept)"))]

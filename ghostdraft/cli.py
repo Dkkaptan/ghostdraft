@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import account, codex, common, loop, report
-from .base import MIN_P, TOP_P, BaseLM, BaseLMError
+from .base import FREQUENCY, MIN_P, REPETITION, TOP_P, BaseLM, BaseLMError
 from .common import log
 from .prompts import build_system_prompt
 from .splice import save_sample
@@ -41,7 +41,7 @@ async def construction(args: argparse.Namespace) -> None:
 def loop_settings(args: argparse.Namespace) -> dict:
     """The options of `add_loop_args`, as fields of a Job."""
     return {k: getattr(args, k) for k in ("model", "effort", "budget", "copy", "min_copy", "temperature", "top_p", "min_p",
-                                          "verbose", "show")}
+                                          "repetition_penalty", "frequency_penalty", "verbose", "show")}
 
 
 def warm(_args: argparse.Namespace) -> None:
@@ -55,7 +55,12 @@ def base(args: argparse.Namespace) -> None:
     async def go():
         lm = BaseLM()
         lm.top_p, lm.min_p = args.top_p, args.min_p
-        for i, t in enumerate(await lm.complete(args.prompt, args.n, args.temperature, args.max_tokens)):
+        texts = await lm.complete(args.prompt, args.n, args.temperature, args.max_tokens,
+                                  REPETITION if args.repetition_penalty is None else args.repetition_penalty,
+                                  FREQUENCY if args.frequency_penalty is None else args.frequency_penalty)
+        if lm.ignored:
+            log("this server doesn't know the penalties yet, so it drew without them")
+        for i, t in enumerate(texts):
             print(f"\x1b[2m--- sample {i + 1} ---\x1b[0m\n{args.prompt}\x1b[1m{t}\x1b[0m\n")
     asyncio.run(go())
 
@@ -124,12 +129,32 @@ def _temperature(v: str) -> float:
     return x
 
 
+def _repetition(v: str) -> float:
+    x = float(v)
+    if not 1 <= x <= 2:
+        raise argparse.ArgumentTypeError("give a number from 1 (off) to 2")
+    return x
+
+
+def _frequency(v: str) -> float:
+    x = float(v)
+    if not 0 <= x <= 2:
+        raise argparse.ArgumentTypeError("give a number from 0 (off) to 2")
+    return x
+
+
 def add_sampling_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--top-p", type=_share, default=TOP_P,
                    help=f"draw from the likeliest words that add up to this probability (default {TOP_P}; 1 = all words)")
     p.add_argument("--min-p", type=_share, default=MIN_P,
                    help="drop words less likely than this share of the likeliest one, e.g. 0.02 "
                         "(default 0 = off; useful with --top-p 1)")
+    p.add_argument("--repetition-penalty", type=_repetition, metavar="X",
+                   help="make words less likely that are already in the prompt or the draw, 1 (off) to 2, e.g. 1.05. It also "
+                        "hits names and figures from the prompt (default: off, but the planner may use it; 1 forbids that)")
+    p.add_argument("--frequency-penalty", type=_frequency, metavar="X",
+                   help="make a word less likely each time the draw has used it, 0 (off) to 2, e.g. 0.2. The prompt doesn't "
+                        "count (default: off, but the planner may use it; 0 forbids that)")
 
 
 def add_loop_args(p: argparse.ArgumentParser) -> None:

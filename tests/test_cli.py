@@ -64,7 +64,7 @@ class Commands(unittest.TestCase):
 
     def test_paraphrase_runs_with_the_construction_settings(self) -> None:
         a, b = self.parsed("construction", "a task"), self.parsed("paraphrase", "source.md")
-        for name in ("budget", "effort", "copy", "min_copy", "temperature", "top_p", "min_p"):
+        for name in ("budget", "effort", "copy", "min_copy", "temperature", "top_p", "min_p", "repetition_penalty", "frequency_penalty"):
             self.assertEqual(getattr(a, name), getattr(b, name), name)
 
     def test_temperature_is_the_planners_unless_the_user_sets_it(self) -> None:
@@ -102,6 +102,36 @@ class Sampling(unittest.TestCase):
         self.assertNotIn("min_p", self.body())
         sent = self.body(top_p=1.0, min_p=0.02)
         self.assertEqual((sent["top_p"], sent["min_p"]), (1.0, 0.02))
+
+    def draw(self, answer: dict, **penalties) -> tuple[dict, bool]:
+        with mock.patch.dict(os.environ, GHOSTDRAFT_BASE_URL="http://x", GHOSTDRAFT_API_KEY="k"):
+            lm = base.BaseLM()
+        reply = mock.Mock(status_code=200, json=lambda: {"choices": [{"text": "t"}], **answer})
+        with mock.patch.object(lm.http, "post", mock.AsyncMock(return_value=reply)) as post:
+            asyncio.run(lm.complete("p", 1, 1.0, 16, **penalties))
+        return post.call_args.kwargs["json"], lm.ignored
+
+    def test_penalties_are_sent_only_when_on(self) -> None:
+        sent, ignored = self.draw({})
+        self.assertFalse(ignored or {"repetition_penalty", "frequency_penalty"} & set(sent))
+        sent, _ = self.draw({}, repetition=1.05, frequency=0.2)
+        self.assertEqual((sent["repetition_penalty"], sent["frequency_penalty"]), (1.05, 0.2))
+
+    def test_a_server_that_drops_a_penalty_is_noticed(self) -> None:
+        for answer, ignored in (({}, True),                                         # a gateway from before the penalties
+                                ({"settings": {"repetition_penalty": 1.05}}, False),  # one that passed it on
+                                ({"object": "text_completion"}, False)):              # vLLM itself
+            self.assertEqual(self.draw(answer, repetition=1.05)[1], ignored, answer)
+
+    def test_penalties_have_a_range_and_are_unset_by_default(self) -> None:
+        parsed = Commands.parsed
+        a = parsed(self, "construction", "a task")
+        self.assertEqual((a.repetition_penalty, a.frequency_penalty), (None, None))
+        a = parsed(self, "paraphrase", "s.md", "--repetition-penalty", "1.1", "--frequency-penalty", "0")
+        self.assertEqual((a.repetition_penalty, a.frequency_penalty), (1.1, 0.0))
+        for bad in (("--repetition-penalty", "0.9"), ("--frequency-penalty", "-1")):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parsed(self, "construction", "a task", *bad)
 
 
 if __name__ == "__main__":

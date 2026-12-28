@@ -89,7 +89,9 @@ class Door(unittest.IsolatedAsyncioTestCase):
         g = make(self.gpu, ayse=2)
         async with self.client(g, "ayse") as c:
             for _ in range(CALLS_PER_CREDIT):
-                self.assertEqual((await self.draw(c)).json(), {"choices": [{"text": f"draw {i}", "finish_reason": "stop"} for i in range(2)]})
+                self.assertEqual((await self.draw(c)).json(), {
+                "choices": [{"text": f"draw {i}", "finish_reason": "stop"} for i in range(2)],
+                "settings": {"n": 2, "max_tokens": 200}})
             self.assertEqual((await c.get("/v1/me")).json()["credits"], 1)
             await self.draw(c)  # beyond what one credit covers
             self.assertEqual((await c.get("/v1/me")).json()["credits"], 0)
@@ -167,6 +169,16 @@ class Door(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await self.draw(c, RUN2, **bad)).status_code, 400, bad)
             self.assertEqual((await self.draw(c, "not-an-id")).status_code, 400)
         self.assertEqual(len(self.gpu.seen), 1)
+
+    async def test_penalties_reach_the_gpu_and_the_answer_says_so(self) -> None:
+        g = make(self.gpu, ayse=1)
+        async with self.client(g, "ayse") as c:
+            r = await self.draw(c, repetition_penalty=1.05, frequency_penalty=0.2)
+            sent = self.gpu.seen[0][2]
+            self.assertEqual((sent["repetition_penalty"], sent["frequency_penalty"]), (1.05, 0.2))
+            self.assertEqual(r.json()["settings"]["repetition_penalty"], 1.05)
+            for bad in ({"repetition_penalty": 0.5}, {"frequency_penalty": -1}):
+                self.assertEqual((await self.draw(c, RUN2, **bad)).status_code, 400, bad)
 
     async def test_waking_the_gpu_needs_a_credit_or_a_piece_in_progress(self) -> None:
         g = make(self.gpu, ayse=1, ali=0)

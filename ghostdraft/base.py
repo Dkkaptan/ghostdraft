@@ -10,6 +10,7 @@ import time
 import httpx
 
 TOP_P, MIN_P = 0.95, 0.0
+REPETITION, FREQUENCY = 1.0, 0.0  # penalties; these values are off
 RETRY_AFTER = (2, 8)       # seconds before the second and the third try of one draw
 RETRY_UNTIL = 300          # no new try once a draw has taken this long
 BUSY = {502, 503, 504}     # worth another try
@@ -41,6 +42,7 @@ class BaseLM:
         self.top_p, self.min_p = TOP_P, MIN_P
         self.calls = 0     # requests that a gateway has counted, or may have
         self.limit = None  # no retry beyond this many
+        self.ignored = False  # a penalty was asked for, and the server drew without it
 
     async def warm(self) -> float:
         t = time.time()
@@ -48,12 +50,16 @@ class BaseLM:
         r.raise_for_status()
         return time.time() - t
 
-    async def complete(self, prompt: str, n: int, temperature: float, max_tokens: int) -> list[str]:
+    async def complete(self, prompt: str, n: int, temperature: float, max_tokens: int,
+                       repetition: float = REPETITION, frequency: float = FREQUENCY) -> list[str]:
         """Draw `n` continuations. A dropped connection or a busy server is tried again without a word to the planner."""
         body = {"model": "base", "prompt": prompt, "n": n, "temperature": temperature,
                 "top_p": self.top_p, "max_tokens": max_tokens}
         if self.min_p:  # a vLLM extension: other servers may not know it
             body["min_p"] = self.min_p
+        penalties = {k: v for k, v, off in (("repetition_penalty", repetition, REPETITION),
+                                            ("frequency_penalty", frequency, FREQUENCY)) if v != off}
+        body.update(penalties)
         start = time.monotonic()
         for wait in (*RETRY_AFTER, None):
             self.calls += 1
@@ -65,7 +71,9 @@ class BaseLM:
                 again, why = not isinstance(e, httpx.ReadTimeout), f"no connection to the base model ({type(e).__name__})"
             else:
                 if r.status_code < 400:
-                    return [_whole_words(c) for c in r.json()["choices"]]
+                    answer = r.json()
+                    self.ignored = self.ignored or _dropped(penalties, answer)
+                    return [_whole_words(c) for c in answer["choices"]]
                 if r.status_code in UNCOUNTED:
                     self.calls -= 1
                 again, why = r.status_code in BUSY, f"base model HTTP {r.status_code}: {r.text[:400]}"
@@ -73,6 +81,15 @@ class BaseLM:
             if not again or wait is None or spent or time.monotonic() - start > RETRY_UNTIL:
                 raise (PromptRefused if "HTTP 400" in why[:24] else BaseLMError)(why)
             await asyncio.sleep(wait)
+
+
+def _dropped(penalties: dict, answer: dict) -> bool:
+    """Whether a gateway left the penalties out. One from before them drops what it doesn't know without a word; a newer one
+    lists the settings it passed on. A vLLM server, known by its `object`, takes them itself."""
+    if answer.get("object") == "text_completion":
+        return False
+    used = answer.get("settings") or {}
+    return any(used.get(k) != v for k, v in penalties.items())
 
 
 def _whole_words(choice: dict) -> str:

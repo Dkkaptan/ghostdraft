@@ -49,6 +49,16 @@ def _temperature(run: Run, i: dict) -> float:
     return fixed if fixed is not None else i.get("temperature", 1.05)
 
 
+def _penalties(run: Run, i: dict) -> str:
+    """The penalties of a sample call that were on: the user's fixed value, else what the planner asked for."""
+    out = ""
+    for name, off in (("repetition", 1), ("frequency", 0)):
+        fixed = run.meta.get(f"{name}_penalty")
+        v = fixed if fixed is not None else i.get(f"{name}_penalty", off)
+        out += f" · {name} penalty {v}" if v != off else ""
+    return out
+
+
 def _draw_size(run: Run, i: dict) -> tuple[int, int]:
     """The samples and tokens of a draw: what the planner asked for, else the default the run had."""
     n, length = (3, 200) if "prompts" in i else (8, 200) if run.current_rate else (4, 300)
@@ -94,7 +104,7 @@ def _call_summary(run: Run, c) -> tuple[str, str]:
     if c.name == "sample":
         n, length = _draw_size(run, i)
         act = (f"sample · {len(_prompt_list(i))} prompts × " if "prompts" in i else "sample · ") \
-            + f"n={n} · T={_temperature(run, i)} · max {length}"
+            + f"n={n} · T={_temperature(run, i)} · max {length}{_penalties(run, i)}"
         sc = next((s for s in run.sample_calls if s.call is c), None)
         if sc and not out:
             used = sum(1 for g in sc.gens if g in run.used)
@@ -156,7 +166,7 @@ def _render_call(run: Run, c, prev_assembled: list) -> str:
         sc = next((s for s in run.sample_calls if s.call is c), None)
         n, length = _draw_size(run, i)
         out.append(f"**sample** · " + (f"{len(_prompt_list(i))} prompts × " if "prompts" in i else "")
-                   + f"n={n} · temperature {_temperature(run, i)} · max {length} tokens{wait}")
+                   + f"n={n} · temperature {_temperature(run, i)} · max {length} tokens{_penalties(run, i)}{wait}")
         out.append(_prompt_details(i))
         if c.is_error or c.result is None:
             out.append(f"**Error:** {esc(c.result or 'no result')}")

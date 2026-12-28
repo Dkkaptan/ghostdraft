@@ -55,6 +55,8 @@ class Job:
     temperature: float | None = None  # None: the planner chooses it for each draw
     top_p: float = base.TOP_P
     min_p: float = base.MIN_P
+    repetition_penalty: float | None = None  # None: off, unless the planner asks for it in a draw
+    frequency_penalty: float | None = None   # likewise
     verbose: bool = False
     show: bool = False
     out: Path | None = None  # also save the final text here
@@ -110,10 +112,17 @@ class Desk:
         heat = self.job.temperature
         if heat is None:
             heat = _number(a.get("temperature"), float, 1.05, 0.7, 1.5)
+        repetition, frequency = self.job.repetition_penalty, self.job.frequency_penalty
+        if repetition is None:
+            repetition = _number(a.get("repetition_penalty"), float, base.REPETITION, 1.0, 1.3)
+        if frequency is None:
+            frequency = _number(a.get("frequency_penalty"), float, base.FREQUENCY, 0.0, 1.0)
+        penalties = (f" repetition={repetition:g}" if repetition != base.REPETITION else "") \
+            + (f" frequency={frequency:g}" if frequency != base.FREQUENCY else "")
         prompt = str(a.get("prompt") or "")
-        log(f"  sample #{self.calls + 1}  n={n} T={heat} max={length}  «{prompt[-70:].strip()}»", dim=True)
+        log(f"  sample #{self.calls + 1}  n={n} T={heat} max={length}{penalties}  «{prompt[-70:].strip()}»", dim=True)
         try:
-            texts = await self.lm.complete(prompt, n, heat, length)
+            texts = await self.lm.complete(prompt, n, heat, length, repetition, frequency)
         except base.PromptRefused as e:
             return _reply(f"This draw failed ({e}).", True)
         except Exception as e:  # noqa: BLE001 - anything that keeps the text from being drawn
@@ -123,6 +132,9 @@ class Desk:
                           f"This draw failed ({self.failure}). The samples you have are still there.", True)
         self.calls += 1
         parts = []
+        if penalties and self.lm.ignored:
+            log("  this server doesn't know the penalties yet, so it draws without them")
+            parts.append("(This server doesn't support the penalties: drawn without them.)")
         for text in texts:
             if text.strip():
                 gen, self.next_id = self.next_id, self.next_id + 1
@@ -180,6 +192,16 @@ class Desk:
         if self.job.temperature is None:  # otherwise the user has fixed it
             draw["temperature"] = {"type": "number", "minimum": 0.7, "maximum": 1.5,
                                    "description": "Default 1.05. Below 1.0 the output turns repetitive."}
+        if self.job.repetition_penalty is None:
+            draw["repetition_penalty"] = {
+                "type": "number", "minimum": 1.0, "maximum": 1.3,
+                "description": "Default 1, which is off. Above 1, whatever is already in the prompt or the draw becomes less "
+                               "likely, names and figures from your notes included. 1.05 is mild; high values break sentences."}
+        if self.job.frequency_penalty is None:
+            draw["frequency_penalty"] = {
+                "type": "number", "minimum": 0.0, "maximum": 1.0,
+                "description": "Default 0, which is off. Above 0, a word becomes less likely each time the draw has used it. "
+                               "The prompt doesn't count. 0.2 is mild."}
         draft = {"type": "string", "description": "The whole text, with its <copy> tags."}
         return [
             tool("sample", "Continue `prompt` with the base model. Returns each sample's id and text, without the prompt.",
@@ -266,6 +288,8 @@ def _write_reports(job: Job, desk: Desk, results: list, started: float, stop: st
         "context_files": [{"gen": g, "name": n} for g, n in job.context_files],
         "thinking_display": "summarized",
         "temperature": job.temperature, "top_p": job.top_p, "min_p": job.min_p,
+        "repetition_penalty": job.repetition_penalty, "frequency_penalty": job.frequency_penalty,
+        **({"penalties_ignored": True} if desk.lm.ignored else {}),
         "copy_target": max(job.copy, job.min_copy or 0), "copy_rate_version": RATE_VERSION,
         **({"min_copy": job.min_copy, "min_copy_met": None if sp is None else sp.copy_rate >= job.min_copy,
             "floor_refusals": desk.refusals} if job.min_copy is not None else {}),

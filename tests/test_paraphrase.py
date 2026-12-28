@@ -167,7 +167,8 @@ class Run(unittest.TestCase):
         (tmp / "b.json").write_text(json.dumps(brief() if saved is None else saved), encoding="utf-8")
         a = argparse.Namespace(
             source=str(tmp / "s.md"), out=None, instructions=None, instructions_file=None, length=None, copy=0.75, min_copy=None, budget=40,
-            effort="low", model=None, backend="claude", temperature=None, top_p=0.95, min_p=0.0, show=False,
+            effort="low", model=None, backend="claude", temperature=None, top_p=0.95, min_p=0.0, repetition_penalty=None,
+            frequency_penalty=None, show=False,
             verbose=False, extract_model=None, brief_only=False, from_brief=str(tmp / "b.json"), keep_headings=False, seed=1)
         jobs, logs, left = [], [], list(replies)
 

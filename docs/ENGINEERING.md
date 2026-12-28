@@ -59,9 +59,12 @@ retired. `ghostdraft/.build.json` only stops its old build from overwriting this
 | 8 samples a draw | A given point turns up in about one sample in four: 90% of draws have it, against 68% with 4 |
 | 200 tokens a draw | It drifts after 150 to 200 |
 | `top_p` 0.95 | Same paper: raw OLMo-2-7B scored 0.267, and 0.380 at 1.0 |
+| Penalties off | RAID (arXiv 2405.07940) found that a repetition penalty of 1.2 lowers detection, with older models. It also hits the facts in the prompt, and its effect on our text is **not measured** |
 | The short prompt, Opus 5.6 | Experience with the earlier loop. **Not measured** |
 
-The last four rest on little, and none was measured with TildeOpen. Each change of December 2026 is a commit of its own, so that a
+Every setting, with its range and where it is set: [PARAMETERS.md](PARAMETERS.md).
+
+The last five rest on little, and none was measured with TildeOpen. Each change of December 2026 is a commit of its own, so that a
 test can undo one at a time.
 
 **How facts get in decides how much can be borrowed.** Calculated for a 200-word product text with 8 facts, if all other wording is
