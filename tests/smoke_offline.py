@@ -35,6 +35,7 @@ def main() -> None:
     ap.add_argument("--task", default="In about 80 words, explain to a board why a warehouse should be automated in stages.")
     ap.add_argument("--effort", default="low", choices=["low", "medium", "high", "xhigh", "max"])
     ap.add_argument("--budget", type=int, default=2)
+    ap.add_argument("--min-copy", type=cli._minimum, help="a minimum share, to see how the planner deals with it")
     ap.add_argument("--temperature", type=float, help="fix the temperature (the replayed text ignores it)")
     ap.add_argument("--model")
     ap.add_argument("--backend", choices=["claude", "codex"])
@@ -70,7 +71,7 @@ def main() -> None:
     if a.paraphrase:
         from ghostdraft.paraphrase import paraphrase
         args = argparse.Namespace(source=a.paraphrase, instructions="", instructions_file=None, length=None,
-                                  copy=loop.COPY, budget=a.budget, effort=a.effort, model=a.model,
+                                  copy=loop.COPY, min_copy=a.min_copy, budget=a.budget, effort=a.effort, model=a.model,
                                   extract_model=None, backend=a.backend, seed=1,
                                   temperature=a.temperature, top_p=base.TOP_P, min_p=base.MIN_P, keep_headings=a.keep_headings,
                                   brief_only=False,
@@ -78,7 +79,7 @@ def main() -> None:
                                   out=a.out)
         asyncio.run(paraphrase(args))
         return
-    args = argparse.Namespace(task=a.task, file=None, context=None, brief=False, copy=loop.COPY, budget=a.budget,
+    args = argparse.Namespace(task=a.task, file=None, context=None, brief=False, copy=loop.COPY, min_copy=a.min_copy, budget=a.budget,
                               effort=a.effort, model=a.model, backend=a.backend, show=False, verbose=True,
                               temperature=a.temperature, top_p=base.TOP_P, min_p=base.MIN_P, out=a.out)
     asyncio.run(cli.construction(args))

@@ -76,6 +76,8 @@ Say it in plain words. Your agent turns it into the right settings.
 - "paraphrase essay.md as a YouTube script, first person, and keep the Seoul example"
 - "use report.md as a source", for a document it may quote or shorten
 - "show me the request first", to see and edit what a paraphrase will be written from
+- "at least 80% base model", a hard minimum. Without it, 90% is only a target, and a text can end up well below. The price: the
+  planner may leave out facts to reach it, so it isn't recommended for most pieces
 - "use Codex", "maximum effort", "temperature 1.2", "colour the text by source"
 - "how many ghostdraft credits do I have?", "compare my last five runs"
 

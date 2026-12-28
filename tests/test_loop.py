@@ -55,7 +55,7 @@ class Loop(unittest.TestCase):
             return argparse.Namespace(subtype="success", session_id=session, num_turns=1, total_cost_usd=None, errors=None)
 
         args = argparse.Namespace(**{**dict(
-            task="Say something about a harbour.", file=None, context=None, brief=False, copy=loop.COPY, budget=3, effort="low",
+            task="Say something about a harbour.", file=None, context=None, brief=False, copy=loop.COPY, min_copy=None, budget=3, effort="low",
             model="gpt-test", backend=None, show=False, verbose=False, temperature=None, top_p=0.95, min_p=0.0,
             out=str(self.dir / "out.md")), **over})
         out, self.code = io.StringIO(), 0
@@ -93,6 +93,62 @@ class Loop(unittest.TestCase):
             self.assertNotRegex(text.lower(), r"target|left|only \d|below|refus")
         self.assertEqual((self.code, self.out.strip()), (0, "All of this is mine."))  # submitted without retyping it
         self.assertTrue(any("none of this text" in m for m in self.logs))
+
+    MIXED = f"This whole opening sentence is mine and mine alone. <copy gen=2>{SAMPLE}</copy>"
+
+    def test_a_text_below_the_users_minimum_is_not_accepted(self) -> None:
+        async def turn(call):
+            await call("sample", prompt="p", n=1)
+            self.assertTrue((await call("submit", draft=self.MIXED)).get("is_error"))
+            await call("submit", draft=f"<copy gen=2>{SAMPLE}</copy>")
+        self.go(turn, min_copy=0.8)
+        self.assertRegex(self.said[1], r"at least 80%\. That is \d+ of \d+ tokens short")
+        self.assertIn("counted as yours: This whole opening sentence is mine and mine alone", self.said[1])
+        self.assertEqual((self.code, self.out.strip()), (0, SAMPLE))
+        self.assertEqual([self.meta[k] for k in ("min_copy", "min_copy_met", "floor_refusals")], [0.8, True, 1])
+        self.assertIn("80%: met · submit refused 1×", (self.run_dir / "README.md").read_text(encoding="utf-8"))
+
+    def test_a_check_names_the_planners_own_words_only_when_there_is_a_minimum(self) -> None:
+        async def turn(call):
+            await call("sample", prompt="p", n=1)
+            await call("check_copy_rate", draft=self.MIXED)
+            await call("submit", draft=f"<copy gen=2>{SAMPLE}</copy>")
+        for floor in (None, 0.8):
+            self.go(turn, min_copy=floor)
+            self.assertEqual("counted as yours: This whole opening" in self.said[1], floor is not None)
+            (self.dir / "out.md").unlink()
+            self.dir = self.dir / "next"
+            self.dir.mkdir()
+
+    def test_the_minimum_is_inclusive(self) -> None:
+        async def turn(call):
+            await call("sample", prompt="p", n=1)
+            await call("submit", draft=self.MIXED)
+        self.go(turn)
+        exact = self.meta["tokens"]
+        copied = round(self.meta["copy_rate"] * exact)
+        for floor, code in ((copied / exact, 0), ((copied + 0.5) / exact, 1)):
+            self.dir = self.dir / "next"
+            self.dir.mkdir()
+
+            async def nothing(call): pass
+            self.go(turn, nothing, min_copy=floor)
+            self.assertEqual(bool(self.code), bool(code))
+        self.assertIn(f"That is 1 of {exact} tokens short", self.said[1])
+
+    def test_a_minimum_that_is_never_reached_keeps_the_draft_and_says_so(self) -> None:
+        async def turn(call):
+            await call("sample", prompt="p", n=1)
+            await call("submit", draft=self.MIXED)
+
+        async def again(call):
+            await call("submit")  # the same draft: still refused
+        self.go(turn, again, min_copy=0.8)
+        self.assertIn("No text reached your minimum of 80%", self.code)
+        self.assertEqual((self.out, self.saved, self.meta["submitted"], self.meta["floor_refusals"]), ("", None, False, 2))
+        self.assertIn(SAMPLE, (self.run_dir / "not-submitted.md").read_text(encoding="utf-8"))
+        events = (self.run_dir / "data" / "events.jsonl").read_text(encoding="utf-8")
+        self.assertIn("At least 80% of its wording", events)
 
     def test_a_base_model_that_never_answers_gives_no_text(self) -> None:
         def down(k): raise base.BaseLMError("base model HTTP 503: down")

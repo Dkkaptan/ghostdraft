@@ -75,7 +75,7 @@ def render_readme(run: Run) -> str:
                                                                "not met (nothing submitted)" if m.get("min_copy_met") is False
                                                                else "no submission")
                 + (f" · submit refused {m['floor_refusals']}× below it" if m.get("floor_refusals") else "")
-                + f" · up to {m.get('extra_budget', 0)} extra sample calls while unmet")]
+                + (f" · up to {m['extra_budget']} extra sample calls while unmet" if m.get("extra_budget") else ""))]
               if m.get("min_copy") is not None else []),
             *([("brief", "yes: copying from the task does not count" if m.get("brief") else "no")]
               if not run.current_rate else []),

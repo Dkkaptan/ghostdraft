@@ -34,13 +34,13 @@ async def construction(args: argparse.Namespace) -> None:
         save_sample(run_dir / "samples", gid, text)
         context_files.append((gid, name))
     await loop.orchestrate(loop.Job(
-        run_dir=run_dir, task=task, system_prompt=build_system_prompt(args.copy, args.budget, context_files),
+        run_dir=run_dir, task=task, system_prompt=build_system_prompt(args.copy, args.budget, context_files, args.min_copy),
         context_files=context_files, out=out, **loop_settings(args)))
 
 
 def loop_settings(args: argparse.Namespace) -> dict:
     """The options of `add_loop_args`, as fields of a Job."""
-    return {k: getattr(args, k) for k in ("model", "effort", "budget", "copy", "temperature", "top_p", "min_p",
+    return {k: getattr(args, k) for k in ("model", "effort", "budget", "copy", "min_copy", "temperature", "top_p", "min_p",
                                           "verbose", "show")}
 
 
@@ -108,6 +108,15 @@ def _share(v: str) -> float:
     return x
 
 
+def _minimum(v: str) -> float:
+    """--min-copy accepts 0.8, 80 and 80%."""
+    x = float(v.strip().rstrip("%"))
+    x = x / 100 if x > 1 else x
+    if not 0 < x < 1:
+        raise argparse.ArgumentTypeError("give a percentage such as 80, or a share such as 0.8")
+    return x
+
+
 def _temperature(v: str) -> float:
     x = float(v)
     if not 0.1 <= x <= 2:
@@ -127,6 +136,9 @@ def add_loop_args(p: argparse.ArgumentParser) -> None:
     """Options of the loop, the same for every command that runs it."""
     p.add_argument("--copy", type=_share, default=loop.COPY,
                    help=f"target share of the wording from the base model (default {loop.COPY})")
+    p.add_argument("--min-copy", type=_minimum, metavar="SHARE",
+                   help="hard minimum for that share, e.g. 80: a text below it is not accepted. The planner may leave out facts "
+                        "to reach it, so use it only when the share matters more than completeness (default: none)")
     p.add_argument("--budget", type=int, default=loop.BUDGET,
                    help=f"most draws from the base model (default {loop.BUDGET}, which one credit covers)")
     p.add_argument("--effort", default=loop.EFFORT, choices=["low", "medium", "high", "xhigh", "max"])

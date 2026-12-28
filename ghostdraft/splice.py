@@ -259,6 +259,21 @@ def own_words(sp: Spliced, exclude: frozenset[int] = frozenset()) -> dict:
             "worst_paragraph": round(worst, 2), "worst_paragraph_text": worst_text[:60]}
 
 
+def own_stretches(sp: Spliced, exclude: frozenset[int] = frozenset()) -> list[str]:
+    """Every unbroken stretch of words that counts as the planner's, in the order of the text."""
+    copied, _ = copied_mask(sp.segments, exclude)
+    out, last = [], None  # the words before and after a stretch are not in it, so neither is the space between
+    for w in WORD.finditer(sp.text):
+        if sum(copied[w.start():w.end()]) * 2 >= w.end() - w.start():
+            last = None
+        elif last is not None and "\n" not in sp.text[last[1]:w.start()]:
+            last[1] = w.end()
+        else:
+            last = [w.start(), w.end()]
+            out.append(last)
+    return [sp.text[a:b] for a, b in out]
+
+
 def render_ansi(sp: Spliced, prompt_ids: set[int]) -> str:
     """Terminal view: base-model text plain, user-supplied text cyan, the planner's own words yellow."""
     out = []

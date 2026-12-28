@@ -176,6 +176,15 @@ class OwnWords(unittest.TestCase):
         self.assertEqual((o["longest_run"], o["worst_paragraph"]), (4, 0.0))
 
 
+class OwnStretches(unittest.TestCase):
+    def test_they_are_the_words_that_are_not_borrowed(self) -> None:
+        from ghostdraft.splice import Segment, Spliced, own_stretches
+        parts = [("My start, ", None), ("borrowed words here", 3), (" and my end.\nMine too. ", None), ("The task.", 1)]
+        sp = Spliced("".join(t for t, _ in parts), [Segment(t, g, 0) for t, g in parts], [], 0.0, 0)
+        self.assertEqual(own_stretches(sp, frozenset({1})), ["My start", "and my end", "Mine too. The task"])
+        self.assertEqual(own_stretches(Spliced("", [], [], 0.0, 0)), [])
+
+
 class Prompt(unittest.TestCase):
     def test_it_renders_without_leftover_fields(self) -> None:
         for documents in ([], [(2, "notes.md")]):
@@ -183,6 +192,15 @@ class Prompt(unittest.TestCase):
             self.assertIsNone(re.search(r"\{[a-z_]+\}", p))
             self.assertIn("75%", p)
             self.assertEqual("notes.md" in p, bool(documents))
+            self.assertNotIn("MINIMUM", p)
+
+    def test_the_prompt_gives_the_users_minimum_and_a_target_no_lower(self) -> None:
+        p = build_system_prompt(0.75, 40, min_copy=0.85)
+        self.assertIn("requires at least 85%", p)
+        self.assertIn("About 85% of the wording", p)
+        self.assertIn("About 90% of the wording", build_system_prompt(0.9, 40, min_copy=0.8))
+        # apart from that paragraph, the prompt is the one of a run without a minimum
+        self.assertEqual(re.sub(r"\nTHE MINIMUM\..*?\n(?=\n)", "", p, flags=re.S), build_system_prompt(0.85, 40))
 
 
 if __name__ == "__main__":

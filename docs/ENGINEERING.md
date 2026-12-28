@@ -29,6 +29,11 @@ retired. `ghostdraft/.build.json` only stops its old build from overwriting this
 
 1. **The loop never judges the text.** No score, floor, check or reminder sends the planner back to improve it. Every such rule
    made the text worse in use, and the `grade` command, whose judge gave one text 79, 70 and 59, was removed in 1.2. A new idea should take a rule away, or do its work in code where the planner doesn't see it.
+   The one exception is `--min-copy`, off by default: a number the user sets, counted exactly, and never an opinion on the text.
+   1.2.0 had removed it. In the runs before 1.2 all 3 submitted without a minimum missed their target (by 5, 17 and 27 points), and all 7 with one
+   met it without a single refusal. The user accepts that facts may go. The prompt mentions it only when it is set.
+   With a minimum, a check also lists the words that count as the planner's. Without that list it looked for them sentence by sentence.
+   One replayed run each, at 80%: 82 checks, 93 of the 125 turns and 7 minutes without the list, 6 checks, 16 turns and 5 minutes with it.
 2. **Only verbatim wording is credited.** What counts as borrowed is byte for byte in a saved sample. The rest of a quote counts
    as the planner's, and the text itself is never altered.
 3. **One definition of the copy rate**, in `splice.py`, with a version number that each run saves. Change the definition and

@@ -264,7 +264,7 @@ async def paraphrase(args: argparse.Namespace) -> None:
             meta["paraphrase"] = paraphrase_checks(sp.text, source, keep)
 
     text = await loop.orchestrate(loop.Job(
-        run_dir=run_dir, task=task, system_prompt=build_system_prompt(args.copy, args.budget),
+        run_dir=run_dir, task=task, system_prompt=build_system_prompt(args.copy, args.budget, min_copy=args.min_copy),
         meta={"mode": "paraphrase", "source_file": Path(args.source).name, "source_words": source_words,
               "extract_model": record["model"], "shuffle_seed": seed, "facts": len(brief["facts"]),
               "request_words": request_words(brief), "order": brief["order"], "must_keep": len(keep),

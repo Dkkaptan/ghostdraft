@@ -64,7 +64,7 @@ class Commands(unittest.TestCase):
 
     def test_paraphrase_runs_with_the_construction_settings(self) -> None:
         a, b = self.parsed("construction", "a task"), self.parsed("paraphrase", "source.md")
-        for name in ("budget", "effort", "copy", "temperature", "top_p", "min_p"):
+        for name in ("budget", "effort", "copy", "min_copy", "temperature", "top_p", "min_p"):
             self.assertEqual(getattr(a, name), getattr(b, name), name)
 
     def test_temperature_is_the_planners_unless_the_user_sets_it(self) -> None:
@@ -72,6 +72,14 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.parsed("paraphrase", "source.md", "--temperature", "1.2").temperature, 1.2)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.parsed("construction", "a task", "--temperature", "0")
+
+    def test_a_minimum_share_can_be_a_percentage_and_is_off_by_default(self) -> None:
+        self.assertIsNone(self.parsed("construction", "a task").min_copy)
+        for given, share in (("0.8", 0.8), ("80", 0.8), ("80%", 0.8), ("65", 0.65)):
+            self.assertEqual(self.parsed("paraphrase", "source.md", "--min-copy", given).min_copy, share)
+        for bad in ("0", "1", "100", "-5"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.parsed("construction", "a task", "--min-copy", bad)
 
     def test_top_p_must_be_a_share(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

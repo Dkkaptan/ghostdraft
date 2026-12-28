@@ -2,8 +2,9 @@
 
 `construction` and `paraphrase` both run this loop; they differ only in the Job they give it. The planner has three tools:
 `sample` draws, `check_copy_rate` assembles a draft, `submit` ends the run. Nothing in here judges the text or sends the
-planner back to improve it. What can go wrong around the planner (a sleeping GPU, a dropped connection, a mistyped quote, a
-session that ends early) is handled here, without telling it.
+planner back to improve it, with one exception: a minimum that the user has set for the base model's share. What can go wrong
+around the planner (a sleeping GPU, a dropped connection, a mistyped quote, a session that ends early) is handled here, without
+telling it.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import asyncio
 import contextlib
 import dataclasses
 import json
+import math
 import signal
 import sys
 import time
@@ -23,7 +25,7 @@ from pathlib import Path
 
 from . import account, base, codex, common, report
 from .common import log
-from .splice import RATE_VERSION, Spliced, own_words, render_ansi, save_sample, splice
+from .splice import RATE_VERSION, Spliced, own_stretches, own_words, render_ansi, save_sample, splice
 
 # The settings of every run, whichever command starts it.
 COPY = 0.90        # share of the wording that should be the base model's
@@ -34,6 +36,8 @@ EFFORT = "xhigh"
 UNCOUNTED = frozenset({1})  # sample 1 is the task. An agent usually wrote it, so its wording is not a human's
 
 NOT_SUBMITTED = "You ended without calling `submit`. Hand in the finished text now."
+BELOW_MINIMUM = (" At least {}% of its wording has to be the base model's. If that can't be reached with everything in, "
+                 "leave out the least important point.")
 DRAFT_FILE = "not-submitted.md"
 
 
@@ -46,6 +50,7 @@ class Job:
     effort: str = EFFORT
     budget: int = BUDGET
     copy: float = COPY
+    min_copy: float | None = None  # the user's own minimum: a text below it is not accepted
     context_files: list[tuple[int, str]] = field(default_factory=list)  # (sample id, name): documents to quote from
     temperature: float | None = None  # None: the planner chooses it for each draw
     top_p: float = base.TOP_P
@@ -83,6 +88,7 @@ class Desk:
         self.failure: str | None = None  # why the last draw failed
         self.draft: str | None = None    # the last one the planner showed
         self.final: Spliced | None = None
+        self.refusals = 0  # texts handed in below the user's minimum
 
     @property
     def drawn(self) -> int:
@@ -131,7 +137,22 @@ class Desk:
         sp = self.assemble(self.draft)
         log(f"  check: {sp.copy_rate:.0%} copied, {sp.tokens} tokens", dim=True)
         errors = "".join(f"ERROR: {e}\n" for e in sp.errors)
-        return _reply(f"copy rate: {sp.copy_rate:.1%} of {sp.tokens} tokens\n{errors}\n--- assembled text ---\n{sp.text}")
+        yours = f"{self.yours(sp)}\n" if self.job.min_copy is not None else ""
+        return _reply(f"copy rate: {sp.copy_rate:.1%} of {sp.tokens} tokens\n{errors}{yours}\n--- assembled text ---\n{sp.text}")
+
+    @staticmethod
+    def yours(sp: Spliced) -> str:
+        """Which words count as the planner's. Told only the share, it looks for them by checking sentence after sentence."""
+        return "counted as yours: " + (" | ".join(own_stretches(sp, UNCOUNTED)) or "nothing")
+
+    def below_minimum(self, sp: Spliced) -> str | None:
+        """What the planner is told about a text under the user's minimum: how far off it is, and which words are its own."""
+        floor = self.job.min_copy
+        if floor is None or sp.copy_rate >= floor:
+            return None
+        short = math.ceil(floor * sp.tokens - 1e-9) - round(sp.copy_rate * sp.tokens)
+        return (f"Not submitted: {sp.copy_rate:.1%} of the wording is the base model's, and the user requires at least "
+                f"{floor * 100:g}%. That is {short} of {sp.tokens} tokens short.\n{self.yours(sp)}")
 
     async def submit(self, a: dict) -> dict:
         self.draft = str(a.get("draft") or "") or self.draft
@@ -142,6 +163,10 @@ class Desk:
             return _reply("There is no text yet: pass it as `draft`.", True)
         if sp.errors:  # only an offset tag can fail, and new runs are not taught those
             return _reply("Not submitted:\n" + "\n".join(sp.errors), True)
+        if why := self.below_minimum(sp):
+            self.refusals += 1
+            log(f"  submit refused: {sp.copy_rate:.1%} borrowed, minimum {self.job.min_copy * 100:g}%", dim=True)
+            return _reply(why, True)
         self.final = sp
         return _reply(f"Submitted ({sp.copy_rate:.1%} copied). You are done; end your turn now.")
 
@@ -241,7 +266,9 @@ def _write_reports(job: Job, desk: Desk, results: list, started: float, stop: st
         "context_files": [{"gen": g, "name": n} for g, n in job.context_files],
         "thinking_display": "summarized",
         "temperature": job.temperature, "top_p": job.top_p, "min_p": job.min_p,
-        "copy_target": job.copy, "copy_rate_version": RATE_VERSION,
+        "copy_target": max(job.copy, job.min_copy or 0), "copy_rate_version": RATE_VERSION,
+        **({"min_copy": job.min_copy, "min_copy_met": None if sp is None else sp.copy_rate >= job.min_copy,
+            "floor_refusals": desk.refusals} if job.min_copy is not None else {}),
         "copy_rate": None if sp is None else round(sp.copy_rate, 4), "tokens": None if sp is None else sp.tokens,
         "echoed_tokens": None if sp is None else sp.echoed,
         "own_words": None if sp is None else own_words(sp, UNCOUNTED),
@@ -297,8 +324,9 @@ async def orchestrate(job: Job) -> str:
             await planner.turn(job.task)
             session = planner.results[-1].session_id if planner.results else None
             if desk.final is None and not desk.dead and session:
-                events.add("nudge", text=NOT_SUBMITTED)
-                await planner.turn(NOT_SUBMITTED, session)
+                again = NOT_SUBMITTED if job.min_copy is None else NOT_SUBMITTED + BELOW_MINIMUM.format(f"{job.min_copy * 100:g}")
+                events.add("nudge", text=again)
+                await planner.turn(again, session)
     except BaseException as e:  # noqa: BLE001 - a text that was handed in is delivered first, whatever happened after
         failure = e
     warm.cancel()
@@ -322,8 +350,11 @@ async def orchestrate(job: Job) -> str:
         raise failure  # stopped by the user
     if sp is None:
         draft = job.run_dir / DRAFT_FILE
+        share = desk.assemble(desk.draft).copy_rate if desk.refusals else 1.0
         sys.exit((f"The base model never answered, so there is no text: {desk.failure}" if desk.dead else
-                  f"The planner stopped: {failure}" if failure else "No submission: the planner ended without a finished text.")
+                  f"The planner stopped: {failure}" if failure else
+                  f"No text reached your minimum of {job.min_copy * 100:g}% base-model wording: the last draft has {share:.1%}."
+                  if desk.refusals and share < job.min_copy else "No submission: the planner ended without a finished text.")
                  + (f"\nIts last draft, perhaps unfinished: {draft}" if draft.exists() else "")
                  + f"\nDetails: {job.run_dir / 'README.md'}")
 
@@ -334,6 +365,7 @@ async def orchestrate(job: Job) -> str:
     supplied = sum(len(s.text) for s in sp.segments if s.source in {gid for gid, _ in job.context_files})
     log(f"\n{sp.copy_rate:.0%} borrowed wording ({sp.tokens} tokens)"
         + (f", part of it from your documents ({supplied / len(sp.text):.0%})" if supplied else "")
+        + (f" · your minimum: {job.min_copy * 100:g}%" if job.min_copy is not None else "")
         + f" · {desk.calls} sample calls · "
         f"{round(time.time() - started)}s\nreport: {job.run_dir / 'README.md'}")
     if account.is_code(desk.lm.key):

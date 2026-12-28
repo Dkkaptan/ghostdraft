@@ -40,6 +40,10 @@ The launcher is `scripts/ghostdraft` in this SKILL.md's folder. Call it by its a
 folder. `--help`, also after a mode, lists the options and the other commands (credits, raw samples, past runs).
 Set an option only when the user asks for what it does.
 
+"Aim for 80% base model" is a target: `--copy 0.8`. "At least 80%" is a hard minimum: `--min-copy 80`. Runs often end below
+their target and never below a minimum, but the planner may leave out facts to reach it. Don't suggest it yourself, and
+check the facts with more care after such a run.
+
 ```bash
 G="/absolute/path/of/this/folder/scripts/ghostdraft"
 "$G" construction -f task.md -o memo.md
@@ -72,6 +76,8 @@ Codex's is by default, request approval to run the command outside it from the s
 Each run is kept in `~/.ghostdraft/runs/<time>/`; `final.md` there colours the text by who wrote it.
 
 ## If it fails
+
+"No text reached your minimum": the last draft is in the `not-submitted.md` it names. Offer that, or a lower minimum.
 
 Most messages say what to do. Report what happened and stop, because a retry is a new piece and costs again.
 

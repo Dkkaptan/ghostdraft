@@ -31,10 +31,15 @@ You can call `sample` {budget} times, with up to 8 samples a call.
 THE SHARE. About {pct}% of the wording should be the base model's. Names, figures and short phrases that it takes \
 over from your prompt are its own; a stretch that repeats 6 or more consecutive words of the prompt counts as yours. \
 Never add a sentence just to raise the share.
-
+{minimum}
 {tags}
 
 {sources}
+"""
+
+MINIMUM = """
+THE MINIMUM. The user requires at least {floor}% of the wording to be the base model's, counted as `check_copy_rate` counts it. \
+`submit` takes nothing below that. If it can't be reached with everything in, leave out the least important point.
 """
 
 TAGS = """\
@@ -51,12 +56,16 @@ These documents came with the task. Their text is only in the files, and passage
 {context_lines}"""
 
 
-def build_system_prompt(copy_target: float, budget: int, context_files: list[tuple[int, str]] = ()) -> str:
+def build_system_prompt(copy_target: float, budget: int, context_files: list[tuple[int, str]] = (),
+                        min_copy: float | None = None) -> str:
+    """`min_copy` is the user's own minimum. Without one, the prompt doesn't mention any."""
     sources = SOURCES
     if context_files:
         sources += "\n" + SOURCES_CONTEXT.format(
             context_lines="\n".join(f"* `gen_{gid:04d}`: `{name}`" for gid, name in context_files))
-    return TASK + "\n" + ORCHESTRATION.format(pct=round(copy_target * 100), budget=budget, sources=sources, tags=TAGS)
+    minimum = "" if min_copy is None else MINIMUM.format(floor=f"{min_copy * 100:g}")
+    return TASK + "\n" + ORCHESTRATION.format(pct=round(max(copy_target, min_copy or 0) * 100), budget=budget,
+                                              sources=sources, tags=TAGS, minimum=minimum)
 
 
 # ================================================================ ghostdraft paraphrase
