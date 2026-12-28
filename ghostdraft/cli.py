@@ -25,6 +25,7 @@ async def construction(args: argparse.Namespace) -> None:
         sys.exit("Give a task as an argument or with -f FILE.")
     documents = [(Path(p).name, Path(p).read_text(encoding="utf-8")) for p in args.context or []]
     args.model = common.resolve_model(args.model, args.backend)
+    args.budget = loop.draws(args.budget, args.min_copy)
     common.subscription_login(args.model)
     common.load_tokenizer()
     account.require_credit()
@@ -164,8 +165,8 @@ def add_loop_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--min-copy", type=_minimum, metavar="SHARE",
                    help="hard minimum for that share, e.g. 80: a text below it is not accepted. The planner may leave out facts "
                         "to reach it, so use it only when the share matters more than completeness (default: none)")
-    p.add_argument("--budget", type=int, default=loop.BUDGET,
-                   help=f"most draws from the base model (default {loop.BUDGET}, which one credit covers)")
+    p.add_argument("--budget", type=int,
+                   help=f"most draws from the base model (default {loop.BUDGET}, or {loop.BUDGET_MINIMUM} with --min-copy)")
     p.add_argument("--effort", default=loop.EFFORT, choices=["low", "medium", "high", "xhigh", "max"])
     p.add_argument("--model", help=f"the planner (default {common.DEFAULT_MODEL}, or {codex.DEFAULT_MODEL} on codex)")
     p.add_argument("--backend", choices=["claude", "codex"],

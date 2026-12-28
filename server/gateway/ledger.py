@@ -6,7 +6,7 @@ import math
 import sqlite3
 import time
 
-CALLS_PER_CREDIT = 40  # where a run stops by itself: BUDGET in ghostdraft/loop.py
+CALLS_PER_CREDIT = 60  # the most a run draws by itself: BUDGET_MINIMUM in ghostdraft/loop.py
 LOOSE_MINUTES = 60     # calls that name no piece count as one piece while they are this close together
 
 SCHEMA = """

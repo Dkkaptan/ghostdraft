@@ -29,7 +29,8 @@ from .splice import RATE_VERSION, Spliced, own_stretches, own_words, render_ansi
 
 # The settings of every run, whichever command starts it.
 COPY = 0.90        # share of the wording that should be the base model's
-BUDGET = 40        # draws: what one credit covers at the gateway (CALLS_PER_CREDIT). Only a stop against runaway runs
+BUDGET = 40        # draws. Only a stop against runaway runs
+BUDGET_MINIMUM = 60  # likewise, for a run with a minimum share: more to choose from beats cutting a fact to reach it
 SAMPLES = 8        # texts per draw, unless the planner asks for another number
 MAX_TOKENS = 200   # length of a draw, likewise
 EFFORT = "xhigh"
@@ -74,6 +75,11 @@ def _number(value, cast, default, low, high):
         return min(max(cast(value), low), high)
     except (TypeError, ValueError):
         return default
+
+
+def draws(budget: int | None, min_copy: float | None) -> int:
+    """The draws of a run: the user's number, else the default for a run with or without a minimum share."""
+    return budget if budget is not None else BUDGET if min_copy is None else BUDGET_MINIMUM
 
 
 class Desk:
@@ -232,7 +238,7 @@ class ClaudePlanner:
             skills=[],
             can_use_tool=self.guard,  # every tool call goes through it
             cwd=str(job.run_dir),
-            max_turns=125,
+            max_turns=200,  # far above any run so far (93): the draws are what ends a run
         )
 
     async def guard(self, name: str, inp: dict, _ctx):

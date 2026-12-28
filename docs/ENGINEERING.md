@@ -33,7 +33,8 @@ retired. `ghostdraft/.build.json` only stops its old build from overwriting this
    1.2.0 had removed it. In the runs before 1.2 all 3 submitted without a minimum missed their target (by 5, 17 and 27 points), and all 7 with one
    met it without a single refusal. The user accepts that facts may go. The prompt mentions it only when it is set.
    With a minimum, a check also lists the words that count as the planner's. Without that list it looked for them sentence by sentence.
-   One replayed run each, at 80%: 82 checks, 93 of the 125 turns and 7 minutes without the list, 6 checks, 16 turns and 5 minutes with it.
+   A run with a minimum may draw 60 times instead of 40, so that it can look for better wording before it gives up a fact.
+   One replayed run each, at 80%: 82 checks, 93 turns and 7 minutes without the list, 6 checks, 16 turns and 5 minutes with it.
 2. **Only verbatim wording is credited.** What counts as borrowed is byte for byte in a saved sample. The rest of a quote counts
    as the planner's, and the text itself is never altered.
 3. **One definition of the copy rate**, in `splice.py`, with a version number that each run saves. Change the definition and
@@ -46,7 +47,8 @@ retired. `ghostdraft/.build.json` only stops its old build from overwriting this
 9. **Paraphrase is a construction run**, with the same prompt and settings.
 10. **A text is the base model's or it is no product.** If the base model never answered, the run fails.
 11. **The gateway counts pieces, not draws.** Each run sends a random id in `X-Ghostdraft-Run`. The first call takes a credit,
-    which covers `CALLS_PER_CREDIT` (40) calls. `BUDGET` in `loop.py` is the same number, and retries count towards it.
+    which covers `CALLS_PER_CREDIT` (60) calls. That is `BUDGET_MINIMUM` in `loop.py`, the most a run draws by itself, retries included.
+    The credit follows what the text needs, never the other way round.
 12. **The gateway runs in one container**, because the ledger is one SQLite file. The counting has no `await` inside, so two
     requests cannot spend the same credit.
 

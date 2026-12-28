@@ -73,7 +73,7 @@ class Loop(unittest.TestCase):
             except SystemExit as e:
                 self.code = e.code
         self.out, self.draws = out.getvalue(), draws
-        self.run_dir = next((self.dir / "runs").glob("2*"))
+        self.run_dir = max((self.dir / "runs").glob("2*"), key=lambda d: d.stat().st_ctime_ns)  # the newest
         self.meta = json.loads((self.run_dir / "data" / "meta.json").read_text(encoding="utf-8"))
         self.saved = (self.dir / "out.md").read_text(encoding="utf-8") if (self.dir / "out.md").exists() else None
 
@@ -229,6 +229,15 @@ class Loop(unittest.TestCase):
             await call("submit", draft=f"<copy gen=2>{SAMPLE}</copy>")
         self.go(turn)
         self.assertEqual(self.draws, [(8, 1.5, 16), (loop.SAMPLES, 1.05, loop.MAX_TOKENS), (loop.SAMPLES, 1.05, loop.MAX_TOKENS)])
+
+    def test_a_run_with_a_minimum_has_its_own_number_of_draws(self) -> None:
+        async def turn(call):
+            await call("submit", draft="x")
+        self.go(turn, budget=None)
+        self.assertEqual(self.meta["budget"], loop.BUDGET)
+        self.go(turn, turn, budget=None, min_copy=0.8, out=str(self.dir / "b.md"))
+        self.assertEqual(self.meta["budget"], loop.BUDGET_MINIMUM)
+        self.assertIn(f"{loop.BUDGET_MINIMUM} times", (self.run_dir / "system_prompt.md").read_text(encoding="utf-8"))
 
     def test_the_users_temperature_is_not_the_planners_to_change(self) -> None:
         async def turn(call):

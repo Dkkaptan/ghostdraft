@@ -50,7 +50,7 @@ You can also ask Claude Code or Codex for these in plain words, in this folder.
 
 - **Everybody with their codes** is in `customers.md` in the skill's folder, on your computer only. Every command about people
   rewrites it (`scripts/admin people` refreshes it), and git ignores it. Don't share it: a code is as good as a key.
-- **A credit** covers a piece of up to 40 calls. It is given back by itself only if the base model never answered. If a piece
+- **A credit** covers a piece of up to 60 calls. It is given back by itself only if the base model never answered. If a piece
   failed for another reason, give it back with `credits`.
 - **Deleting is not blocking.** Codes come from the name, so adding a deleted name again brings the same code back to life.
 - **A leaked code:** block the name (don't delete it), and add the person under a new one, such as "Ayşe 2".

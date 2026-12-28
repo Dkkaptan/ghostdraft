@@ -219,6 +219,7 @@ async def paraphrase(args: argparse.Namespace) -> None:
     instructions = (Path(args.instructions_file).read_text(encoding="utf-8") if args.instructions_file
                     else args.instructions or "")
     args.model = common.resolve_model(args.model, args.backend)
+    args.budget = loop.draws(args.budget, args.min_copy)
     args.extract_model = args.extract_model or (args.model if codex.handles(args.model) else DEFAULT_EXTRACT_MODEL)
     common.subscription_login(args.model)
     if not args.brief_only:  # that needs no GPU

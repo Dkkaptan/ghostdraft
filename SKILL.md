@@ -51,7 +51,7 @@ G="/absolute/path/of/this/folder/scripts/ghostdraft"
 ```
 
 If you are Codex, add `--backend codex`. Do one run per request and ask before starting several: each costs GPU time,
-plan usage and, with a personal code, a credit. A `--budget` over 40 can take a second credit.
+plan usage and, with a personal code, a credit. A `--budget` over 60 can take a second credit.
 
 A run takes 5 to 10 minutes, plus 2 to 5 if the GPU is asleep, so **run it in the background** and tell the user.
 

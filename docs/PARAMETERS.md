@@ -19,7 +19,7 @@ For `construction`, `paraphrase` and `base` (raw samples).
 | `--frequency-penalty` | off (0) | 0 to 2 | 0 to 1 | Makes a word less likely each time **the draw** has used it. The prompt doesn't count. 0.2 is mild |
 
 - **To forbid a penalty,** set it to its off value (`--repetition-penalty 1`, `--frequency-penalty 0`). Without that, the planner may use it.
-- **Penalties need a server from after version 1.2.0.** An older gateway draws without them; the run then says so, and its record holds
+- **Penalties need a server of version 1.3 or later.** An older gateway draws without them; the run then says so, and its record holds
   `penalties_ignored`.
 - **These settings act together.** A high temperature with a penalty and `--top-p 1` breaks sentences sooner than any of them alone.
 
@@ -27,7 +27,7 @@ For `construction`, `paraphrase` and `base` (raw samples).
 
 | Setting | Default | You can set | Planner | What it does |
 |---|---|---|---|---|
-| `--budget` | 40 draws | any number | no | Most draws in a run. One credit covers 40, so more can cost a second one |
+| `--budget` | 40 draws, or 60 with `--min-copy` | any number | no | Most draws in a run. With a minimum, the planner has more to choose from before it gives up a fact |
 | Samples per draw | 8 | only in `base`: `-n` | 1 to 8 | How many versions of a passage the planner can choose from |
 | Tokens per draw | 200 | only in `base`: `-m` | 16 to 700 | Length of a draw. The base model drifts after 150 to 200 |
 | The text it continues | – | only in `base` | writes it | The base model imitates it, in style as well as in subject |
@@ -78,7 +78,7 @@ No option changes these.
 | `ASK_SHARE` | 75% | `ghostdraft/paraphrase.py` | The part of that limit the model is told, because it overshoots |
 | `HEADING_WORDS` | 15 words | `ghostdraft/paraphrase.py` | Extra room in the request for each kept heading |
 | `BRIEF_RUN` | 6 words | `ghostdraft/paraphrase.py` | A request sharing this many words in a row with the source is flagged |
-| `max_turns` | 125 | `ghostdraft/loop.py` | Most planner turns, on Claude only |
+| `max_turns` | 200 | `ghostdraft/loop.py` | Most planner turns, on Claude only |
 | `RETRY_AFTER`, `RETRY_UNTIL` | 2 and 8 s, 300 s | `ghostdraft/base.py` | When a failed draw is tried again |
 
 `MIN_RUN` and `ECHO_RUN` define the share itself. Changing one changes what is counted, not how the text reads, and needs a new
@@ -97,7 +97,7 @@ Set by whoever runs it, in `server/modal_app.py` unless stated otherwise. A chan
 | `max_containers`, `max_inputs` | 1, 16 | One GPU at most, and requests at the same time |
 | `scaledown_window` | 5 minutes | Idle time before the GPU sleeps |
 | `LIMITS` in `server/gateway/gateway.py` | the ranges above, 8 samples, 700 tokens | What the gateway accepts. **A new sampling setting must be added here**, or it never reaches the GPU |
-| `CALLS_PER_CREDIT` in `server/gateway/ledger.py` | 40 draws | What one credit covers |
+| `CALLS_PER_CREDIT` in `server/gateway/ledger.py` | 60 draws | What one credit covers |
 
 ## Where a run records its settings
 

@@ -38,8 +38,8 @@ The server is already running, so don't set one up. Then tell me how to use it.
 
 Restart the app afterwards. [docs/SETUP.md](docs/SETUP.md) goes through it step by step. The same command without `-s -- ADDRESS CODE` updates the skill later.
 
-Ask your agent how many credits are left. A credit covers a piece of up to 40 calls to the base model, which is where a run
-stops by itself. It is taken at the first call, and given back if the base model never answers.
+Ask your agent how many credits are left. A credit covers a piece of up to 60 calls to the base model. No run goes over that
+by itself. It is taken at the first call, and given back if the base model never answers.
 
 No code, and you want to pay for a GPU server yourself? See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md).
 
@@ -133,7 +133,7 @@ holds for every draw, and "off" (`1` and `0`) keeps the planner from using them.
   values break sentences.
 - `--frequency-penalty 0.2` acts only on words that the draw itself has used, and grows with each use.
 
-They need a server from after version 1.2.0. An older one leaves them out, and the run says so.
+They need a server of version 1.3 or later. An older one leaves them out, and the run says so.
 
 All settings in one place: [docs/PARAMETERS.md](docs/PARAMETERS.md).
 

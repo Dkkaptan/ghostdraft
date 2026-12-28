@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ghostdraft import base, cli, common
+from ghostdraft import base, cli, common, loop
 
 
 class Base(unittest.TestCase):
@@ -80,6 +80,12 @@ class Commands(unittest.TestCase):
         for bad in ("0", "1", "100", "-5"):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 self.parsed("construction", "a task", "--min-copy", bad)
+
+    def test_a_run_with_a_minimum_may_draw_more(self) -> None:
+        from server.gateway.ledger import CALLS_PER_CREDIT
+        self.assertEqual((loop.draws(None, None), loop.draws(None, 0.8)), (loop.BUDGET, loop.BUDGET_MINIMUM))
+        self.assertEqual((loop.draws(5, None), loop.draws(5, 0.8)), (5, 5))  # the user's own number holds
+        self.assertGreaterEqual(CALLS_PER_CREDIT, max(loop.BUDGET, loop.BUDGET_MINIMUM))  # no run is cut off half-way for a credit
 
     def test_top_p_must_be_a_share(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
